@@ -1,0 +1,28 @@
+# Build outputs
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+/c2ray
+/c2ray-*
+
+# Local runtime & smoke data
+/data/
+/data-smoke/
+*.db
+*.db-shm
+*.db-wal
+
+# Frontend dependencies & build
+/web/node_modules/
+/web/dist/
+/web/.vite/
+*.tsbuildinfo
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db

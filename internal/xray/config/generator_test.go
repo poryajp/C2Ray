@@ -1,0 +1,720 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"c2ray/internal/model"
+)
+
+func TestGenerateMainConfigProtocolsAndRules(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.Mux.Enabled = true
+	settings.Fragment.Enabled = true
+
+	// VLESS + Reality + Vision should NOT emit mux, SHOULD emit fragment dialerProxy
+	p := model.Profile{
+		ID:       1,
+		Remark:   "Reality Vision",
+		Protocol: "vless",
+		Address:  "example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			UUID:        "11111111-1111-1111-1111-111111111111",
+			Flow:        "xtls-rprx-vision",
+			Network:     "tcp",
+			TLS:         "reality",
+			SNI:         "www.google.com",
+			Fingerprint: "chrome",
+			PublicKey:   "pub123",
+			ShortID:     "ab12",
+		},
+	}
+
+	assetsDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(assetsDir, "geoip.dat"), []byte("1234"), 0o644)
+	_ = os.WriteFile(filepath.Join(assetsDir, "geosite.dat"), []byte("1234"), 0o644)
+
+	raw, warnings, err := GenerateMainConfigWithWarnings(p, settings, nil, GenerateOptions{
+		APIPort:   10085,
+		AssetsDir: assetsDir,
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings failed: %v", err)
+	}
+	if len(warnings) == 0 {
+		t.Fatalf("expected warning about Mux skipped for Vision")
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal generated config: %v", err)
+	}
+
+	inbounds := doc["inbounds"].([]any)
+	if len(inbounds) != 3 {
+		t.Fatalf("expected 3 inbounds, got %d", len(inbounds))
+	}
+	socks := inbounds[1].(map[string]any)
+	if int(socks["port"].(float64)) != 1088 {
+		t.Fatalf("expected socks port 1088, got %v", socks["port"])
+	}
+	socksSettings := socks["settings"].(map[string]any)
+	if socksSettings["udp"] != true || socksSettings["auth"] != "noauth" {
+		t.Fatalf("unexpected socks settings: %+v", socksSettings)
+	}
+
+	outbounds := doc["outbounds"].([]any)
+	proxy := outbounds[0].(map[string]any)
+	if _, hasMux := proxy["mux"]; hasMux {
+		t.Fatalf("mux must be skipped for xtls-rprx-vision")
+	}
+	stream := proxy["streamSettings"].(map[string]any)
+	sockopt := stream["sockopt"].(map[string]any)
+	if sockopt["dialerProxy"] != "fragment" {
+		t.Fatalf("expected dialerProxy=fragment, got %v", sockopt["dialerProxy"])
+	}
+
+	if _, hasDNS := doc["dns"]; !hasDNS {
+		t.Fatalf("expected dns block in generated config")
+	}
+}
+
+func TestGenerateBalancerAndTestConfig(t *testing.T) {
+	settings := model.DefaultSettings()
+	p1 := model.Profile{
+		ID: 10, Remark: "Node A", Protocol: "vless", Address: "a.example.com", Port: 443,
+		Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+	}
+	p2 := model.Profile{
+		ID: 11, Remark: "Node B", Protocol: "vless", Address: "b.example.com", Port: 443,
+		Settings: model.ProfileSettings{UUID: "22222222-2222-2222-2222-222222222222"},
+	}
+
+	bg := &model.BalancerGroup{
+		ID:                1,
+		Name:              "AutoPing",
+		Strategy:          "leastPing",
+		FallbackProfileID: &p2.ID,
+		MemberIDs:         []int64{10, 11},
+	}
+
+	raw, err := GenerateMainConfig(model.Profile{}, settings, nil, GenerateOptions{
+		APIPort:         10085,
+		Balancer:        bg,
+		BalancerMembers: []model.Profile{p1, p2},
+	})
+	if err != nil {
+		t.Fatalf("balancer GenerateMainConfig failed: %v", err)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	if _, ok := doc["observatory"]; !ok {
+		t.Fatalf("expected observatory block for leastPing balancer")
+	}
+	routing := doc["routing"].(map[string]any)
+	balancers := routing["balancers"].([]any)
+	if len(balancers) != 1 || balancers[0].(map[string]any)["fallbackTag"] != "proxy-11" {
+		t.Fatalf("unexpected balancers config: %+v", balancers)
+	}
+
+	testBytes, err := GenerateTestConfig([]model.Profile{p1, p2}, settings, []int{20001, 20002})
+	if err != nil {
+		t.Fatalf("GenerateTestConfig failed: %v", err)
+	}
+	var testDoc map[string]any
+	_ = json.Unmarshal(testBytes, &testDoc)
+	if len(testDoc["inbounds"].([]any)) != 2 {
+		t.Fatalf("expected 2 test inbounds")
+	}
+
+	// TUN mode inbound, sockopt.mark, and dns-out hijack
+	settings.TUN.Enabled = true
+	settings.TUN.InterfaceName = "c2ray0"
+	settings.TUN.SOFMark = 255
+	settings.TUN.DNSHijack = true
+	tunBytes, err := GenerateMainConfig(p1, settings, nil, GenerateOptions{APIPort: 10085})
+	if err != nil {
+		t.Fatalf("TUN GenerateMainConfig failed: %v", err)
+	}
+	var tunDoc map[string]any
+	_ = json.Unmarshal(tunBytes, &tunDoc)
+	inbounds := tunDoc["inbounds"].([]any)
+	if len(inbounds) != 4 || inbounds[3].(map[string]any)["protocol"] != "tun" {
+		t.Fatalf("expected tun inbound as 4th inbound, got %+v", inbounds)
+	}
+	proxyStream := tunDoc["outbounds"].([]any)[0].(map[string]any)["streamSettings"].(map[string]any)
+	if int(proxyStream["sockopt"].(map[string]any)["mark"].(float64)) != 255 {
+		t.Fatalf("expected sockopt.mark=255 on proxy outbound")
+	}
+}
+
+func TestGenerateModernXrayFeatures(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.Mux.Enabled = true
+
+	// 1. VLESS + XHTTP (packet-up + extra + xhttpRaw) + TLS (ECH, VCN, PCS, ALPN) + FinalMask + PQ encryption
+	p := model.Profile{
+		ID:       20,
+		Remark:   "Modern XHTTP FinalMask",
+		Protocol: "vless",
+		Address:  "cdn.example.com",
+		Port:     443,
+		Network:  "xhttp",
+		Security: "tls",
+		Settings: model.ProfileSettings{
+			UUID:                 "11111111-1111-1111-1111-111111111111",
+			Encryption:           "mlkem768x25519plus.native.0rtt.TEST",
+			Network:              "xhttp",
+			Mode:                 "packet-up",
+			Host:                 "cdn.example.com",
+			Path:                 "/xhttp",
+			ExtraJSON:            `{"scMaxEachPostBytes":1000000}`,
+			XHTTPRawJSON:         `{"noGRPCHeader":true}`,
+			TLS:                  "tls",
+			SNI:                  "cdn.example.com",
+			Fingerprint:          "chrome",
+			ALPN:                 []string{"h2", "http/1.1"},
+			ECHConfigList:        "ECHBASE64",
+			ECHForceQuery:        "full",
+			VerifyPeerCertByName: "peer.example.com",
+			PinnedPeerCertSha256: "SHA256FINGERPRINT",
+			FinalMaskJSON:        `{"tcp":[{"type":"header-custom","settings":{"client":[{"string":"GET / HTTP/1.1\r\n\r\n"}]}}]}`,
+			SockoptJSON:          `{"tcpFastOpen":true,"tcpMptcp":true}`,
+		},
+	}
+
+	ob, err := BuildOutbound(p, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound failed: %v", err)
+	}
+	if _, hasMux := ob["mux"]; hasMux {
+		t.Fatalf("mux should be skipped for xhttp")
+	}
+	user := ob["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)
+	if user["encryption"] != "mlkem768x25519plus.native.0rtt.TEST" {
+		t.Fatalf("unexpected vless encryption: %v", user["encryption"])
+	}
+
+	stream := ob["streamSettings"].(map[string]any)
+	xh := stream["xhttpSettings"].(map[string]any)
+	if xh["mode"] != "packet-up" || xh["noGRPCHeader"] != true {
+		t.Fatalf("unexpected xhttpSettings: %+v", xh)
+	}
+	if _, ok := xh["extra"].(map[string]any); !ok {
+		t.Fatalf("missing xhttp extra object: %+v", xh)
+	}
+	tlsCfg := stream["tlsSettings"].(map[string]any)
+	if tlsCfg["echConfigList"] != "ECHBASE64" || tlsCfg["echForceQuery"] != "full" ||
+		tlsCfg["verifyPeerCertByName"] != "peer.example.com" || tlsCfg["pinnedPeerCertSha256"] != "SHA256FINGERPRINT" {
+		t.Fatalf("unexpected tlsSettings: %+v", tlsCfg)
+	}
+	fm, ok := stream["finalmask"].(map[string]any)
+	if !ok || len(fm["tcp"].([]any)) != 1 {
+		t.Fatalf("missing or invalid finalmask: %+v", stream["finalmask"])
+	}
+	sockopt := stream["sockopt"].(map[string]any)
+	if sockopt["tcpFastOpen"] != true || sockopt["tcpMptcp"] != true {
+		t.Fatalf("unexpected sockopt: %+v", sockopt)
+	}
+
+	// 2. REALITY with mldsa65Verify + spiderX + gRPC authority
+	pReality := model.Profile{
+		ID:       21,
+		Protocol: "vless",
+		Address:  "1.2.3.4",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			UUID:          "22222222-2222-2222-2222-222222222222",
+			Network:       "grpc",
+			ServiceName:   "mygrpc",
+			Authority:     "auth.example.com",
+			Mode:          "multi",
+			TLS:           "reality",
+			SNI:           "www.google.com",
+			Fingerprint:   "chrome",
+			PublicKey:     "PUBKEY",
+			ShortID:       "ab12",
+			SpiderX:       "/spx",
+			MLDSA65Verify: "PQVKEY",
+		},
+	}
+	obR, err := BuildOutbound(pReality, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound reality failed: %v", err)
+	}
+	streamR := obR["streamSettings"].(map[string]any)
+	if streamR["grpcSettings"].(map[string]any)["authority"] != "auth.example.com" {
+		t.Fatalf("missing grpc authority: %+v", streamR["grpcSettings"])
+	}
+	if streamR["realitySettings"].(map[string]any)["mldsa65Verify"] != "PQVKEY" {
+		t.Fatalf("missing mldsa65Verify: %+v", streamR["realitySettings"])
+	}
+
+	// 3. Hysteria2 with salamander obfs -> auto finalmask.udp
+	pHy2 := model.Profile{
+		ID:       22,
+		Protocol: "hysteria2",
+		Address:  "hy.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			Password:     "secret",
+			SNI:          "hy.example.com",
+			Obfs:         "salamander",
+			ObfsPassword: "salpw",
+		},
+	}
+	obH, err := BuildOutbound(pHy2, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound hy2 failed: %v", err)
+	}
+	streamH := obH["streamSettings"].(map[string]any)
+	if streamH["network"] != "hysteria" || streamH["hysteriaSettings"].(map[string]any)["auth"] != "secret" {
+		t.Fatalf("unexpected hysteria stream: %+v", streamH)
+	}
+	if _, ok := streamH["finalmask"].(map[string]any)["udp"]; !ok {
+		t.Fatalf("expected auto salamander finalmask.udp: %+v", streamH["finalmask"])
+	}
+}
+
+func TestChainProxyExtraInboundsFakeDNSAndRouteTester(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.DNS.FakeDNS = true
+	settings.DNS.FakeDNSPool = "198.18.0.0/15"
+	settings.DNS.Hosts = map[string]string{"ads.local": "127.0.0.1"}
+	settings.Core.AccessLogStream = true
+
+	relayID := int64(100)
+	pinnedID := int64(101)
+	relay := model.Profile{
+		ID: relayID, Remark: "Iran Relay", Protocol: "vless", Address: "relay.example.com", Port: 443,
+		Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+	}
+	exitNode := model.Profile{
+		ID: 102, Remark: "Foreign Exit", Protocol: "vless", Address: "exit.example.com", Port: 443,
+		Settings: model.ProfileSettings{
+			UUID:          "22222222-2222-2222-2222-222222222222",
+			DialerProxyID: &relayID,
+		},
+	}
+	pinned := model.Profile{
+		ID: pinnedID, Remark: "Pinned DE", Protocol: "trojan", Address: "de.example.com", Port: 443,
+		Settings: model.ProfileSettings{Password: "pw"},
+	}
+
+	allMap := map[int64]model.Profile{
+		relay.ID:    relay,
+		exitNode.ID: exitNode,
+		pinned.ID:   pinned,
+	}
+	extraInbounds := []model.ExtraInbound{
+		{ID: 1, Tag: "extra-in-1", Enabled: true, Protocol: "socks", Listen: "0.0.0.0", Port: 1090, UDP: true, Sniffing: true, TargetProfileID: &pinnedID},
+		{ID: 2, Tag: "extra-in-2", Enabled: true, Protocol: "dokodemo-door", Listen: "0.0.0.0", Port: 12345, Sniffing: true, TProxy: "tproxy"},
+	}
+
+	raw, _, err := GenerateMainConfigWithWarnings(exitNode, settings, nil, GenerateOptions{
+		APIPort:       10085,
+		AllProfiles:   allMap,
+		ExtraInbounds: extraInbounds,
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify FakeDNS & Hosts
+	if _, ok := doc["fakedns"]; !ok {
+		t.Fatalf("expected fakedns block")
+	}
+	dns := doc["dns"].(map[string]any)
+	if dns["hosts"].(map[string]any)["ads.local"] != "127.0.0.1" {
+		t.Fatalf("expected dns.hosts entry, got %+v", dns["hosts"])
+	}
+	// AccessLogStream enabled => access should NOT be "none"
+	if doc["log"].(map[string]any)["access"] == "none" {
+		t.Fatalf("expected access log stream enabled when AccessLogStream=true")
+	}
+
+	// Verify Chain Proxy dialerProxy and dialer-100 outbound
+	outbounds := doc["outbounds"].([]any)
+	primary := outbounds[0].(map[string]any)
+	sock := primary["streamSettings"].(map[string]any)["sockopt"].(map[string]any)
+	if sock["dialerProxy"] != "dialer-100" {
+		t.Fatalf("expected dialerProxy=dialer-100 on chained outbound, got %+v", sock)
+	}
+	foundDialer, foundPinned := false, false
+	for _, obRaw := range outbounds {
+		tag := obRaw.(map[string]any)["tag"]
+		if tag == "dialer-100" {
+			foundDialer = true
+		}
+		if tag == "pinned-101" {
+			foundPinned = true
+		}
+	}
+	if !foundDialer || !foundPinned {
+		t.Fatalf("expected dialer-100 (%v) and pinned-101 (%v) outbounds", foundDialer, foundPinned)
+	}
+
+	// Verify Extra Inbounds (3 default + 2 extra = 5)
+	inbounds := doc["inbounds"].([]any)
+	if len(inbounds) != 5 {
+		t.Fatalf("expected 5 inbounds, got %d", len(inbounds))
+	}
+
+	// Verify Route Tester
+	rules := []model.RoutingRule{
+		{Name: "Block Ads", Enabled: true, OutboundTag: "block", Domains: []string{"domain:ads.test"}},
+		{Name: "Direct IR", Enabled: true, OutboundTag: "direct", Domains: []string{"geosite:ir"}},
+	}
+	r1 := TestRoute("sub.ads.test", "443", "tcp", settings, rules, "")
+	if r1.OutboundTag != "block" {
+		t.Fatalf("expected block for sub.ads.test, got %+v", r1)
+	}
+	r2 := TestRoute("youtube.com", "443", "tcp", settings, rules, "")
+	if r2.OutboundTag != "proxy" {
+		t.Fatalf("expected proxy for youtube.com, got %+v", r2)
+	}
+}
+
+func TestGenerateAetherStandaloneAndChained(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.Core.AetherListenPort = 1819
+	settings.Mux.Enabled = true
+	settings.Fragment.Enabled = true
+
+	// 1. Standalone Aether profile -> loopback socks outbound without mux or fragment
+	aetherProf := model.Profile{
+		ID:       301,
+		Remark:   "Aether MASQUE",
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{Protocol: "masque", Transport: "h2"},
+		},
+	}
+	raw, _, err := GenerateMainConfigWithWarnings(aetherProf, settings, nil, GenerateOptions{
+		APIPort:    10085,
+		AetherPort: 1819,
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings standalone aether: %v", err)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	primary := doc["outbounds"].([]any)[0].(map[string]any)
+	if primary["protocol"] != "socks" || primary["targetStrategy"] != "ForceIPv4v6" {
+		t.Fatalf("unexpected aether primary outbound: %+v", primary)
+	}
+	if _, hasMux := primary["mux"]; hasMux {
+		t.Fatalf("aether outbound must not have mux")
+	}
+	if _, hasStream := primary["streamSettings"]; hasStream {
+		t.Fatalf("aether loopback socks outbound must not have streamSettings/fragment")
+	}
+
+	// 2. Aether profile chained over an upstream VLESS relay -> aether-upstream-in + aether-upstream-out
+	vlessRelayID := int64(302)
+	vlessRelay := model.Profile{
+		ID:       vlessRelayID,
+		Remark:   "VLESS Relay",
+		Protocol: "vless",
+		Address:  "relay.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+	}
+	aetherChained := aetherProf
+	aetherChained.Settings.DialerProxyID = &vlessRelayID
+
+	allMap := map[int64]model.Profile{
+		aetherChained.ID: aetherChained,
+		vlessRelay.ID:    vlessRelay,
+	}
+	rawChain, _, err := GenerateMainConfigWithWarnings(aetherChained, settings, nil, GenerateOptions{
+		APIPort:            10085,
+		AetherPort:         1819,
+		AetherUpstreamPort: 1822,
+		AllProfiles:        allMap,
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings chained aether: %v", err)
+	}
+	var docChain map[string]any
+	_ = json.Unmarshal(rawChain, &docChain)
+	foundIn, foundOut := false, false
+	for _, ib := range docChain["inbounds"].([]any) {
+		m := ib.(map[string]any)
+		if m["tag"] == "aether-upstream-in" && int(m["port"].(float64)) == 1822 {
+			foundIn = true
+		}
+	}
+	for _, ob := range docChain["outbounds"].([]any) {
+		m := ob.(map[string]any)
+		if m["tag"] == "aether-upstream-out" && m["protocol"] == "vless" {
+			foundOut = true
+		}
+	}
+	if !foundIn || !foundOut {
+		t.Fatalf("expected aether-upstream-in (%v) and aether-upstream-out (%v)", foundIn, foundOut)
+	}
+
+	// 3. Regular VLESS profile chained THROUGH Aether -> VLESS dialerProxy points to dialer-301 (socks 127.0.0.1:1819)
+	aetherID := aetherProf.ID
+	vlessOverAether := model.Profile{
+		ID:       303,
+		Remark:   "VLESS via Aether",
+		Protocol: "vless",
+		Address:  "exit.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			UUID:          "22222222-2222-2222-2222-222222222222",
+			DialerProxyID: &aetherID,
+		},
+	}
+	allMap2 := map[int64]model.Profile{
+		aetherProf.ID:      aetherProf,
+		vlessOverAether.ID: vlessOverAether,
+	}
+	foundA, foundUp := FindActiveAetherProfile(vlessOverAether, GenerateOptions{AllProfiles: allMap2})
+	if foundA == nil || foundA.ID != aetherProf.ID || foundUp != nil {
+		t.Fatalf("expected FindActiveAetherProfile to find Aether hop 301, got a=%v up=%v", foundA, foundUp)
+	}
+	chain3, err := BuildOutboundChain(vlessOverAether, settings, "proxy", allMap2)
+	if err != nil || len(chain3) != 2 {
+		t.Fatalf("expected 2-hop chain for vlessOverAether, got len=%d err=%v", len(chain3), err)
+	}
+	if _, hasTS := chain3[1]["targetStrategy"]; hasTS {
+		t.Fatalf("aether relay hop dialer-301 must omit targetStrategy so exit domains resolve inside WARP")
+	}
+}
+
+func TestGenerateProtocolSpecificSchemasAndConstraints(t *testing.T) {
+	settings := model.DefaultSettings()
+
+	// 1. WireGuard: PSK, AllowedIPs, KeepAlive, NoKernelTun, RemoteDNS, outbound-level targetStrategy & sendThrough, NO network/tls streamSettings
+	wgProf := model.Profile{
+		ID:       401,
+		Protocol: "wireguard",
+		Address:  "wg.example.com",
+		Port:     51820,
+		Settings: model.ProfileSettings{
+			WGSecretKey:    "secretKeyBase64=",
+			WGPublicKey:    "peerPubKeyBase64=",
+			WGPresharedKey: "pskBase64=",
+			WGAddress:      []string{"10.7.0.2/32", "fd00::2/128"},
+			WGAllowedIPs:   []string{"0.0.0.0/0", "::/0"},
+			WGKeepAlive:    25,
+			WGMTU:          1280,
+			WGReserved:     []int{1, 2, 3},
+			WGNoKernelTun:  true,
+			WGRemoteDNS:    []string{"1.1.1.1"},
+			TargetStrategy: "ForceIPv4",
+			SendThrough:    "0.0.0.0",
+		},
+	}
+	wgOut, err := BuildOutbound(wgProf, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound wireguard failed: %v", err)
+	}
+	if wgOut["targetStrategy"] != "ForceIPv4" || wgOut["sendThrough"] != "0.0.0.0" {
+		t.Fatalf("expected outbound-level targetStrategy & sendThrough on wireguard: %+v", wgOut)
+	}
+	if _, hasStream := wgOut["streamSettings"]; hasStream {
+		t.Fatalf("wireguard without finalmask/sockopt must not emit streamSettings: %+v", wgOut["streamSettings"])
+	}
+	wgSet := wgOut["settings"].(map[string]any)
+	if _, hasLegacyDS := wgSet["domainStrategy"]; hasLegacyDS {
+		t.Fatalf("wireguard settings must not emit removed domainStrategy: %+v", wgSet)
+	}
+	if wgSet["noKernelTun"] != true {
+		t.Fatalf("expected noKernelTun=true: %+v", wgSet)
+	}
+	peer := wgSet["peers"].([]any)[0].(map[string]any)
+	if peer["preSharedKey"] != "pskBase64=" || peer["keepAlive"] != 25 {
+		t.Fatalf("unexpected wireguard peer: %+v", peer)
+	}
+
+	// 2. VLESS Vision testpre & testseed + WebSocket top-level host
+	vlessVision := model.Profile{
+		ID:       402,
+		Protocol: "vless",
+		Address:  "v.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			UUID:        "11111111-1111-1111-1111-111111111111",
+			Flow:        "xtls-rprx-vision",
+			TestPre:     3,
+			TestSeed:    []int{800, 400, 700, 200},
+			Network:     "tcp",
+			TLS:         "reality",
+			PublicKey:   "PUBKEY",
+			Fingerprint: "none", // must be normalized away from invalid "none"
+		},
+	}
+	vOut, err := BuildOutbound(vlessVision, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound vless vision failed: %v", err)
+	}
+	vUser := vOut["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)
+	if vUser["testpre"] != 3 {
+		t.Fatalf("expected testpre=3, got %+v", vUser)
+	}
+	if vOut["streamSettings"].(map[string]any)["realitySettings"].(map[string]any)["fingerprint"] != "chrome" {
+		t.Fatalf("expected reality fingerprint fallback to chrome, got %+v", vOut["streamSettings"])
+	}
+
+	// 3. Shadowsocks UoTVersion + WebSocket top-level host (not headers.Host)
+	ssProf := model.Profile{
+		ID:       403,
+		Protocol: "shadowsocks",
+		Address:  "ss.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			Method:      "2022-blake3-aes-128-gcm",
+			Password:    "key123",
+			UOT:         true,
+			UoTVersion:  2,
+			Network:     "ws",
+			Host:        "ws.example.com",
+			Path:        "/ws",
+			TLS:         "tls",
+			Fingerprint: "none", // must be omitted on TLS
+		},
+	}
+	ssOut, err := BuildOutbound(ssProf, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound ss failed: %v", err)
+	}
+	ssSrv := ssOut["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	if ssSrv["uot"] != true || ssSrv["UoTVersion"] != 2 {
+		t.Fatalf("unexpected ss UoT config: %+v", ssSrv)
+	}
+	wsSet := ssOut["streamSettings"].(map[string]any)["wsSettings"].(map[string]any)
+	if wsSet["host"] != "ws.example.com" {
+		t.Fatalf("expected top-level wsSettings.host, got %+v", wsSet)
+	}
+	if _, hasFp := ssOut["streamSettings"].(map[string]any)["tlsSettings"].(map[string]any)["fingerprint"]; hasFp {
+		t.Fatalf("tlsSettings must omit fingerprint when set to 'none'")
+	}
+
+	// 4. Hysteria2 QUIC params + UDP Hop + Salamander
+	hyProf := model.Profile{
+		ID:       404,
+		Protocol: "hysteria2",
+		Address:  "hy.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			Password:          "authpw",
+			Obfs:              "salamander",
+			ObfsPassword:      "obfspw",
+			UpMbps:            50,
+			DownMbps:          200,
+			HyCongestion:      "brutal",
+			HyUDPIdleTimeout:  90,
+			HyMaxIdleTimeout:  45,
+			HyKeepAlivePeriod: 15,
+			HyDisablePMTU:     true,
+			HyUDPHopPorts:     "20000-30000",
+			HyUDPHopInterval:  "15-30",
+		},
+	}
+	hyOut, err := BuildOutbound(hyProf, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound hy2 failed: %v", err)
+	}
+	hyStream := hyOut["streamSettings"].(map[string]any)
+	if hyStream["security"] != "tls" {
+		t.Fatalf("hysteria2 must force tls security")
+	}
+	hySet := hyStream["hysteriaSettings"].(map[string]any)
+	if hySet["udpIdleTimeout"] != 90 {
+		t.Fatalf("expected udpIdleTimeout=90: %+v", hySet)
+	}
+	if _, hasLegacyUp := hySet["up"]; hasLegacyUp {
+		t.Fatalf("hysteriaSettings must not emit legacy up field: %+v", hySet)
+	}
+	if _, hasLegacyDown := hySet["down"]; hasLegacyDown {
+		t.Fatalf("hysteriaSettings must not emit legacy down field: %+v", hySet)
+	}
+	hyFM := hyStream["finalmask"].(map[string]any)
+	if len(hyFM["udp"].([]any)) != 2 {
+		t.Fatalf("expected 2 udp masks (salamander + udphop), got %+v", hyFM["udp"])
+	}
+	qp := hyFM["quicParams"].(map[string]any)
+	if qp["congestion"] != "brutal" || qp["brutalUp"] != "50 mbps" || qp["brutalDown"] != "200 mbps" || qp["disablePathMTUDiscovery"] != true {
+		t.Fatalf("unexpected hysteria2 quicParams: %+v", qp)
+	}
+
+	// 4b. Global Hysteria2 Max Bandwidth fallback (0 = BBR, >0 = Brutal, skipped when profile forces BBR)
+	hyMinimal := model.Profile{
+		ID:       406,
+		Protocol: "hysteria2",
+		Address:  "hy-global.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{Password: "pw"},
+	}
+	// Default global 0/0 -> omits finalmask/quicParams so Xray-core uses BBR
+	hyDefaultOut, err := BuildOutbound(hyMinimal, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound hy2 default failed: %v", err)
+	}
+	if _, hasFM := hyDefaultOut["streamSettings"].(map[string]any)["finalmask"]; hasFM {
+		t.Fatalf("expected no finalmask when global & profile bandwidth are 0 (BBR mode), got %+v", hyDefaultOut["streamSettings"])
+	}
+	// Global 100/100 -> injected into quicParams.brutalUp/brutalDown
+	settingsWithHyBW := settings
+	settingsWithHyBW.Core.HysteriaUpMbps = 100
+	settingsWithHyBW.Core.HysteriaDownMbps = 100
+	hyGlobalOut, err := BuildOutbound(hyMinimal, settingsWithHyBW, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound hy2 global bw failed: %v", err)
+	}
+	qpGlobal := hyGlobalOut["streamSettings"].(map[string]any)["finalmask"].(map[string]any)["quicParams"].(map[string]any)
+	if qpGlobal["brutalUp"] != "100 mbps" || qpGlobal["brutalDown"] != "100 mbps" {
+		t.Fatalf("expected global brutalUp/brutalDown 100 mbps, got %+v", qpGlobal)
+	}
+	// Profile explicitly locked to bbr -> must NOT inherit global brutal bandwidth
+	hyBBR := hyMinimal
+	hyBBR.Settings.HyCongestion = "bbr"
+	hyBBROut, err := BuildOutbound(hyBBR, settingsWithHyBW, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound hy2 bbr failed: %v", err)
+	}
+	qpBBR := hyBBROut["streamSettings"].(map[string]any)["finalmask"].(map[string]any)["quicParams"].(map[string]any)
+	if qpBBR["congestion"] != "bbr" || qpBBR["brutalUp"] != nil || qpBBR["brutalDown"] != nil {
+		t.Fatalf("expected explicit bbr profile to skip global brutal bandwidth, got %+v", qpBBR)
+	}
+
+	// 5. mKCP cwndMultiplier & maxSendingWindow + forced security=none
+	kcpProf := model.Profile{
+		ID:       405,
+		Protocol: "vmess",
+		Address:  "kcp.example.com",
+		Port:     1234,
+		Settings: model.ProfileSettings{
+			UUID:                "11111111-1111-1111-1111-111111111111",
+			Network:             "kcp",
+			TLS:                 "tls", // must be forced to none for kcp
+			KCPMTU:              1300,
+			KCPTTI:              20,
+			KCPCwndMultiplier:   2,
+			KCPMaxSendingWindow: 1048576,
+		},
+	}
+	kcpOut, err := BuildOutbound(kcpProf, settings, "proxy")
+	if err != nil {
+		t.Fatalf("BuildOutbound kcp failed: %v", err)
+	}
+	kcpStream := kcpOut["streamSettings"].(map[string]any)
+	if kcpStream["security"] != "none" {
+		t.Fatalf("expected kcp security forced to none, got %v", kcpStream["security"])
+	}
+	kcpSet := kcpStream["kcpSettings"].(map[string]any)
+	if kcpSet["cwndMultiplier"] != 2 || kcpSet["maxSendingWindow"] != 1048576 {
+		t.Fatalf("unexpected kcpSettings: %+v", kcpSet)
+	}
+}

@@ -1,0 +1,644 @@
+import { ShieldAlert, X } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Sidebar } from "./components/Sidebar";
+import { StatusDock } from "./components/StatusDock";
+import { ToastProvider, useToast } from "./components/Toast";
+import * as api from "./lib/api";
+import { useI18n } from "./lib/i18n";
+import { useTheme } from "./lib/theme";
+import type {
+  AetherScanEvent,
+  AetherStatus,
+  AppSettings,
+  AuthStatusResponse,
+  BootstrapResponse,
+  ConnectionEntry,
+  CoreStatus,
+  DownloadProgress,
+  FailoverEvent,
+  GeoStatus,
+  HealthResponse,
+  LogEntry,
+  NavSection,
+  Profile,
+  Subscription,
+  TestJobStatus,
+  TestProgressEvent,
+  TrafficSample,
+} from "./lib/types";
+import { useWebSocket } from "./lib/ws";
+import { AuthPage } from "./pages/AuthPage";
+import { ConnectionsPage } from "./pages/ConnectionsPage";
+import { CorePage } from "./pages/CorePage";
+import { LogsPage } from "./pages/LogsPage";
+import { RoutingPage } from "./pages/RoutingPage";
+import { ServersPage } from "./pages/ServersPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { SubscriptionsPage } from "./pages/SubscriptionsPage";
+
+function ControlPlane() {
+  const { pushToast } = useToast();
+  const { t } = useI18n();
+  const [authState, setAuthState] = useState<AuthStatusResponse | null>(null);
+  const [section, setSection] = useState<NavSection>("servers");
+  const [collapsed, setCollapsed] = useState(false);
+
+  const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
+  const [coreStatus, setCoreStatus] = useState<CoreStatus | null>(null);
+  const [aetherStatus, setAetherStatus] = useState<AetherStatus | null>(null);
+  const [geoStatus, setGeoStatus] = useState<GeoStatus | null>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [connections, setConnections] = useState<ConnectionEntry[]>([]);
+  const [capturingConnections, setCapturingConnections] = useState(false);
+  const [trafficHistory, setTrafficHistory] = useState<TrafficSample[]>([]);
+  const [testJob, setTestJob] = useState<TestJobStatus | null>(null);
+  const [liveSpeedMap, setLiveSpeedMap] = useState<Record<number, number>>({});
+  const [coreProgress, setCoreProgress] = useState<DownloadProgress | null>(null);
+  const [coreSpeedHistory, setCoreSpeedHistory] = useState<number[]>([]);
+  const [aetherProgress, setAetherProgress] = useState<DownloadProgress | null>(null);
+  const [aetherSpeedHistory, setAetherSpeedHistory] = useState<number[]>([]);
+  const [aetherScanEvent, setAetherScanEvent] = useState<AetherScanEvent | null>(null);
+  const [geoProgress, setGeoProgress] = useState<DownloadProgress | null>(null);
+  const [geoSpeedHistory, setGeoSpeedHistory] = useState<number[]>([]);
+  const [apiOnline, setApiOnline] = useState(true);
+  const [dismissedOpenProxyWarn, setDismissedOpenProxyWarn] = useState(false);
+  const [dismissedHttpWarn, setDismissedHttpWarn] = useState(false);
+
+  const { preference, systemTheme, setPreference, toggle } = useTheme();
+
+  const checkAuth = useCallback(async () => {
+    try {
+      const [st, h] = await Promise.all([api.getAuthStatus(), api.getHealth()]);
+      setAuthState(st);
+      setHealth(h);
+      setApiOnline(true);
+    } catch {
+      setApiOnline(false);
+    }
+  }, []);
+
+  const loadWorkspace = useCallback(async () => {
+    try {
+      const [boot, profRes, subRes, healthRes, jobRes, logsRes, connRes] =
+        await Promise.all([
+          api.getBootstrap(),
+          api.listProfiles(),
+          api.listSubscriptions(),
+          api.getHealth(),
+          api.getTestsStatus(),
+          api.getLogs(),
+          api.listConnections(),
+        ]);
+      setBootstrap(boot);
+      setCoreStatus(boot.core);
+      if (boot.aether) setAetherStatus(boot.aether);
+      setGeoStatus(boot.geo);
+      setProfiles(profRes.profiles || []);
+      setSubscriptions(subRes.subscriptions || []);
+      setHealth(healthRes);
+      setTestJob(jobRes);
+      setConnections(connRes.connections || []);
+      setCapturingConnections(Boolean(connRes.capturing));
+      setLogs((prev) => {
+        const fetched = logsRes.logs || [];
+        if (prev.length === 0) return fetched.slice(-500);
+        const seen = new Set(
+          prev.map((e) => `${e.timestamp}|${e.source}|${e.message}`),
+        );
+        const merged = [...prev];
+        for (const e of fetched) {
+          const k = `${e.timestamp}|${e.source}|${e.message}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(e);
+          }
+        }
+        return merged.slice(-500);
+      });
+      setApiOnline(true);
+    } catch (err) {
+      if (!(err instanceof api.UnauthorizedError)) {
+        setApiOnline(false);
+      }
+    }
+  }, []);
+
+  const refreshCore = useCallback(async () => {
+    try {
+      const res = await api.getCoreStatus();
+      setCoreStatus(res.core);
+      if (res.aether) setAetherStatus(res.aether);
+      setGeoStatus(res.geo);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    api.setUnauthorizedHandler(() => {
+      setAuthState((prev) => ({
+        configured: prev?.configured ?? true,
+        authenticated: false,
+      }));
+    });
+    void checkAuth();
+    return () => api.setUnauthorizedHandler(null);
+  }, [checkAuth]);
+
+  const isAuthenticated = Boolean(authState?.authenticated);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void loadWorkspace();
+
+    const timer = window.setInterval(async () => {
+      try {
+        const h = await api.getHealth();
+        setHealth(h);
+        setApiOnline(true);
+      } catch {
+        setApiOnline(false);
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, loadWorkspace]);
+
+  const clearedJobIDRef = useRef<string>("");
+
+  const clearProfileMetricsForJob = useCallback(
+    (jobID: string | undefined, mode: string | undefined, targetIDs: number[]) => {
+      if (!mode || targetIDs.length === 0) return;
+      if (jobID && clearedJobIDRef.current === jobID) return;
+      if (jobID) clearedJobIDRef.current = jobID;
+      if (mode === "speed") {
+        setLiveSpeedMap({});
+      }
+      const idSet = new Set(targetIDs);
+      setProfiles((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id) || !p.test_result) return p;
+          const nextTR = { ...p.test_result };
+          if (mode === "tcping") {
+            nextTR.tcping_ms = undefined;
+            nextTR.tcping_error = undefined;
+          } else if (mode === "delay") {
+            nextTR.delay_ms = undefined;
+            nextTR.delay_error = undefined;
+          } else if (mode === "speed") {
+            nextTR.speed_mbps = undefined;
+            nextTR.speed_error = undefined;
+          }
+          return { ...p, test_result: nextTR };
+        }),
+      );
+    },
+    [],
+  );
+
+  const handleTestJobStarted = useCallback(
+    (status: TestJobStatus, targetIDs?: number[]) => {
+      if (targetIDs && targetIDs.length > 0) {
+        clearProfileMetricsForJob(status.job_id, status.mode, targetIDs);
+      }
+      setTestJob((prev) =>
+        prev && status.job_id && prev.job_id === status.job_id ? prev : status,
+      );
+    },
+    [clearProfileMetricsForJob],
+  );
+
+  useWebSocket({
+    enabled: isAuthenticated,
+    onLog: useCallback((entry: LogEntry) => {
+      setLogs((prev) => {
+        const key = `${entry.timestamp}|${entry.source}|${entry.message}`;
+        const last = prev[prev.length - 1];
+        if (last && `${last.timestamp}|${last.source}|${last.message}` === key) {
+          return prev;
+        }
+        // Prevent duplicate replay frames when WS reconnects
+        if (
+          prev.some(
+            (e) => `${e.timestamp}|${e.source}|${e.message}` === key,
+          )
+        ) {
+          return prev;
+        }
+        return [...prev.slice(-499), entry];
+      });
+    }, []),
+    onTraffic: useCallback((sample: TrafficSample) => {
+      setCoreStatus((prev) => (prev ? { ...prev, traffic: sample } : prev));
+      setTrafficHistory((prev) => [...prev.slice(-59), sample]);
+    }, []),
+    onCoreStatus: useCallback((status: CoreStatus) => {
+      setCoreStatus(status);
+    }, []),
+    onAetherStatus: useCallback((status: AetherStatus) => {
+      setAetherStatus(status);
+    }, []),
+    onAetherScan: useCallback((ev: AetherScanEvent) => {
+      setAetherScanEvent(ev);
+    }, []),
+    onTestProgress: useCallback(
+      (ev: TestProgressEvent) => {
+        setTestJob({
+          running: !ev.done,
+          job_id: ev.job_id,
+          mode: ev.mode,
+          completed: ev.completed,
+          total: ev.total,
+        });
+        if (ev.cleared_ids && ev.cleared_ids.length > 0) {
+          clearProfileMetricsForJob(ev.job_id, ev.mode, ev.cleared_ids);
+        }
+        if (ev.live && ev.result) {
+          const res = ev.result;
+          if (res.speed_mbps !== undefined) {
+            setLiveSpeedMap((prev) => ({
+              ...prev,
+              [res.profile_id]: res.speed_mbps as number,
+            }));
+          }
+          return;
+        }
+        if (ev.result) {
+          const res = ev.result;
+          setLiveSpeedMap((prev) => {
+            if (!(res.profile_id in prev)) return prev;
+            const next = { ...prev };
+            delete next[res.profile_id];
+            return next;
+          });
+          setProfiles((prev) =>
+            prev.map((p) => {
+              if (p.id !== res.profile_id) return p;
+              const prevTR = p.test_result;
+              const merged = {
+                profile_id: res.profile_id,
+                tested_at: res.tested_at,
+                exit_ip: res.exit_ip || prevTR?.exit_ip,
+                exit_country: res.exit_country || prevTR?.exit_country,
+                error: res.error,
+                tcping_ms:
+                  res.tcping_ms !== undefined ? res.tcping_ms : prevTR?.tcping_ms,
+                tcping_error:
+                  res.tcping_ms !== undefined
+                    ? res.tcping_error
+                    : prevTR?.tcping_error,
+                delay_ms:
+                  res.delay_ms !== undefined ? res.delay_ms : prevTR?.delay_ms,
+                delay_error:
+                  res.delay_ms !== undefined
+                    ? res.delay_error
+                    : prevTR?.delay_error,
+                speed_mbps:
+                  res.speed_mbps !== undefined
+                    ? res.speed_mbps
+                    : prevTR?.speed_mbps,
+                speed_error:
+                  res.speed_mbps !== undefined
+                    ? res.speed_error
+                    : prevTR?.speed_error,
+              };
+              return { ...p, test_result: merged };
+            }),
+          );
+        }
+        if (ev.done) {
+          setLiveSpeedMap({});
+          pushToast(
+            ev.cancelled
+              ? t("ws.testCancelled", {
+                  completed: ev.completed,
+                  total: ev.total,
+                })
+              : t("ws.testCompleted", {
+                  mode: ev.mode,
+                  completed: ev.completed,
+                  total: ev.total,
+                }),
+            ev.cancelled ? "info" : "success",
+          );
+          void api
+            .listProfiles()
+            .then((r) => setProfiles(r.profiles || []))
+            .catch(() => {});
+        }
+      },
+      [clearProfileMetricsForJob, pushToast, t],
+    ),
+    onDownloadProgress: useCallback((ev: DownloadProgress) => {
+      if (ev.task === "core") {
+        setCoreProgress(ev);
+        if (ev.stage === "resolving") {
+          setCoreSpeedHistory([]);
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setCoreSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
+        }
+      } else if (ev.task === "aether") {
+        setAetherProgress(ev);
+        if (ev.stage === "resolving") {
+          setAetherSpeedHistory([]);
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setAetherSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
+        }
+      } else if (ev.task === "geo") {
+        setGeoProgress(ev);
+        if (ev.file_index === 1 && ev.downloaded_bytes === 0) {
+          setGeoSpeedHistory([]);
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setGeoSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
+        }
+      }
+    }, []),
+    onFailover: useCallback(
+      (ev: FailoverEvent) => {
+        pushToast(
+          t("ws.failoverSwitched", { remark: ev.to_remark }),
+          "info",
+        );
+        void loadWorkspace();
+      },
+      [loadWorkspace, pushToast, t],
+    ),
+    onConnection: useCallback((entry: ConnectionEntry) => {
+      setConnections((prev) => {
+        if (prev.length > 0 && prev[0].id === entry.id) return prev;
+        return [entry, ...prev.filter((c) => c.id !== entry.id).slice(0, 199)];
+      });
+    }, []),
+  });
+
+  function updateAppSettings(next: AppSettings) {
+    setBootstrap((prev) => (prev ? { ...prev, settings: next } : prev));
+  }
+
+  async function handleLogout() {
+    await api.logout();
+    setLogs([]);
+    setConnections([]);
+    setAuthState({ configured: true, authenticated: false });
+  }
+
+  return (
+    <div className="relative min-h-dvh w-full overflow-x-hidden">
+      <div
+        aria-hidden="true"
+        className="surface-grid pointer-events-none fixed inset-0 opacity-45"
+      />
+      <div
+        aria-hidden="true"
+        className="aurora-orb pointer-events-none fixed -top-36 -left-24 h-[420px] w-[420px] rounded-full bg-cyan-500/14 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="aurora-orb aurora-orb-delayed pointer-events-none fixed -right-28 bottom-0 h-[440px] w-[440px] rounded-full bg-indigo-500/14 blur-3xl"
+      />
+
+      {!authState ? (
+        <div className="relative z-10 flex min-h-dvh items-center justify-center text-sm text-[var(--text-secondary)]">
+          {t("common.connectingToApp")}
+        </div>
+      ) : !authState.authenticated ? (
+        <AuthPage
+          configured={authState.configured}
+          setupTokenRequired={authState.setup_token_required}
+          initialLockoutSec={authState.lockout_sec}
+          arch={health?.version?.arch}
+          onAuthenticated={() =>
+            setAuthState({ configured: true, authenticated: true })
+          }
+        />
+      ) : (
+        <div className="relative z-10 mx-auto flex min-h-dvh max-w-[1440px] gap-4 p-3 pb-24 md:h-dvh md:overflow-hidden md:p-5 md:pb-5">
+          <Sidebar
+            active={section}
+            onSelect={setSection}
+            collapsed={collapsed}
+            onToggleCollapse={() => setCollapsed((v) => !v)}
+            onToggleTheme={toggle}
+            onLogout={() => void handleLogout()}
+            apiOnline={apiOnline}
+            coreRunning={Boolean(coreStatus?.running)}
+            arch={bootstrap?.version.arch ?? health?.version?.arch}
+          />
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
+            {bootstrap?.client_is_public &&
+              Boolean(
+                bootstrap.settings?.inbounds?.allow_lan &&
+                  !bootstrap.settings?.inbounds?.socks_auth,
+              ) &&
+              !dismissedOpenProxyWarn && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-rose-300">
+                        {t("security.openProxyTitle")}
+                      </p>
+                      <p className="mt-0.5 text-[var(--text-secondary)]">
+                        {t("security.openProxyDesc")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSection("settings")}
+                      className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1 font-semibold text-rose-200 transition-colors hover:bg-rose-500/25"
+                    >
+                      {t("security.openSettings")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDismissedOpenProxyWarn(true)}
+                      aria-label={t("security.dismiss")}
+                      className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {bootstrap?.client_is_public &&
+              typeof window !== "undefined" &&
+              window.location.protocol === "http:" &&
+              !dismissedHttpWarn && (
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-amber-300">
+                        {t("security.httpWarningTitle")}
+                      </p>
+                      <p className="mt-0.5 text-[var(--text-secondary)]">
+                        {t("security.httpWarningDesc")}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedHttpWarn(true)}
+                    aria-label={t("security.dismiss")}
+                    className="shrink-0 rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+            <main
+              className={
+                section === "servers"
+                  ? "custom-scroll min-h-0 flex-1 overflow-y-auto md:flex md:flex-col md:overflow-hidden"
+                  : "custom-scroll main-scroll-pane min-h-0 flex-1 overflow-y-auto pr-1"
+              }
+            >
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={section}
+                  className={
+                    section === "servers"
+                      ? "md:flex md:min-h-0 md:flex-1 md:flex-col"
+                      : undefined
+                  }
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                >
+                  {section === "servers" && (
+                    <ServersPage
+                      profiles={profiles}
+                      subscriptions={subscriptions}
+                      coreStatus={coreStatus}
+                      aetherStatus={aetherStatus}
+                      aetherScanEvent={aetherScanEvent}
+                      testJob={testJob}
+                      liveSpeedMap={liveSpeedMap}
+                      onReload={loadWorkspace}
+                      onRefreshCore={() => void refreshCore()}
+                      onTestJobStarted={handleTestJobStarted}
+                    />
+                  )}
+                  {section === "subscriptions" && (
+                    <SubscriptionsPage
+                      subscriptions={subscriptions}
+                      onReload={loadWorkspace}
+                    />
+                  )}
+                  {section === "routing" && (
+                    <RoutingPage
+                      settings={bootstrap?.settings ?? null}
+                      onSettingsUpdated={updateAppSettings}
+                    />
+                  )}
+                  {section === "core" && (
+                    <CorePage
+                      coreStatus={coreStatus}
+                      aetherStatus={aetherStatus}
+                      geoStatus={geoStatus}
+                      geoSource={
+                        bootstrap?.settings.geo.source ??
+                        "chocolate4u/Iran-v2ray-rules"
+                      }
+                      trafficHistory={trafficHistory}
+                      coreProgress={coreProgress}
+                      coreSpeedHistory={coreSpeedHistory}
+                      aetherProgress={aetherProgress}
+                      aetherSpeedHistory={aetherSpeedHistory}
+                      geoProgress={geoProgress}
+                      geoSpeedHistory={geoSpeedHistory}
+                      onRefreshStatus={() => void refreshCore()}
+                    />
+                  )}
+                  {section === "connections" && (
+                    <ConnectionsPage
+                      connections={connections}
+                      capturing={capturingConnections}
+                      coreRunning={Boolean(coreStatus?.running)}
+                      onToggleCapture={async (enabled) => {
+                        const res = await api.toggleConnections(enabled);
+                        setCapturingConnections(res.capturing);
+                        pushToast(
+                          res.warning
+                            ? `Capture ${res.capturing ? "enabled" : "disabled"} (${res.warning})`
+                            : res.capturing
+                              ? "Live connection capture enabled (RAM-only)"
+                              : "Live connection capture disabled",
+                          res.warning ? "info" : "success",
+                        );
+                      }}
+                      onClear={async () => {
+                        await api.clearConnections();
+                        setConnections([]);
+                      }}
+                      onReload={async () => {
+                        const res = await api.listConnections();
+                        setConnections(res.connections || []);
+                        setCapturingConnections(Boolean(res.capturing));
+                      }}
+                    />
+                  )}
+                  {section === "logs" && (
+                    <LogsPage
+                      logs={logs}
+                      onClearLocal={() => setLogs([])}
+                      onReloadLogs={async () => {
+                        const res = await api.getLogs();
+                        setLogs(res.logs || []);
+                      }}
+                    />
+                  )}
+                  {section === "settings" && (
+                    <SettingsPage
+                      bootstrap={bootstrap}
+                      profiles={profiles}
+                      themePreference={preference}
+                      systemTheme={systemTheme}
+                      onSetTheme={setPreference}
+                      onSettingsSaved={updateAppSettings}
+                      onReloadWorkspace={loadWorkspace}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </main>
+
+            <StatusDock
+              bootstrap={bootstrap}
+              coreStatus={coreStatus}
+              aetherStatus={aetherStatus}
+              health={health}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <MotionConfig reducedMotion="user">
+      <ToastProvider>
+        <ControlPlane />
+      </ToastProvider>
+    </MotionConfig>
+  );
+}
+
+export default App;

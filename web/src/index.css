@@ -523,15 +523,23 @@ textarea.c2ray-textarea-auto {
 /* Responsive semantic data table with container query stacked mobile layout */
 .table-wrapper {
   overflow: auto;
-  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   max-inline-size: 100%;
   min-block-size: 180px;
-  max-block-size: min(580px, 64dvh);
+  max-block-size: min(620px, 70svh);
   container-type: inline-size;
   border-radius: 1.25rem;
 }
 
+.table-wrapper.table-wrapper-fill {
+  overflow-anchor: none;
+}
+
 @media (min-width: 768px) {
+  .table-wrapper {
+    overscroll-behavior: contain;
+  }
+
   .table-wrapper.table-wrapper-fill {
     flex: 1 1 0%;
     min-block-size: 200px;
@@ -616,6 +624,14 @@ textarea.c2ray-textarea-auto {
   vertical-align: middle;
 }
 
+.c2ray-table tbody tr.virtual-spacer,
+.c2ray-table tbody tr.virtual-spacer td {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 /* Compact desktop table density for 9-column Servers view (fits without horizontal scroll) */
 .c2ray-table.c2ray-table-compact thead th {
   padding: 0.65rem 0.5rem;
@@ -665,12 +681,20 @@ textarea.c2ray-textarea-auto {
     display: none;
   }
 
+  .c2ray-table tbody {
+    padding: 0.625rem;
+  }
+
   .c2ray-table tbody tr.server-row {
-    margin: 0.65rem;
+    margin: 0 0 10px 0;
     border-radius: 1rem;
     border: 1px solid var(--border-subtle);
     background-color: var(--bg-surface);
     padding: 0.5rem 0.75rem;
+  }
+
+  .c2ray-table tbody tr.server-row:last-child {
+    margin-bottom: 0;
   }
 
   .c2ray-table tbody tr.server-row td,

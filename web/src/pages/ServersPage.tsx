@@ -28,6 +28,7 @@ import {
 import { motion } from "motion/react";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -120,8 +121,28 @@ export function ServersPage({
     }
   }, [testJob?.running]);
 
-  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const [tableScrollEl, setTableScrollEl] = useState<HTMLDivElement | null>(null);
+  const [isStacked, setIsStacked] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 680 : false,
+  );
+  const isStackedRef = useRef(isStacked);
+  isStackedRef.current = isStacked;
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!tableScrollEl) return;
+    const update = () => {
+      const width = tableScrollEl.clientWidth;
+      if (width > 0) {
+        setIsStacked(width < 680);
+      }
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(tableScrollEl);
+    return () => ro.disconnect();
+  }, [tableScrollEl]);
 
   useEffect(() => {
     if (!balancerOpen) return;
@@ -242,20 +263,50 @@ export function ServersPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const gapSize = isStacked ? 10 : 0;
+
+  const getItemKey = useCallback(
+    (index: number) => `${isStacked ? "m" : "d"}-${filtered[index]?.id ?? index}`,
+    [filtered, isStacked],
+  );
+
+  const estimateSize = useCallback(
+    () => (isStacked ? 356 : 56),
+    [isStacked],
+  );
+
+  const measureRow = useCallback(
+    (el: Element, entry: ResizeObserverEntry | undefined) => {
+      const borderBox = entry?.borderBoxSize?.[0]?.blockSize;
+      if (borderBox && borderBox > 0) {
+        return Math.round(borderBox);
+      }
+      const rectHeight = Math.round(el.getBoundingClientRect().height);
+      return rectHeight > 0 ? rectHeight : isStackedRef.current ? 356 : 56;
+    },
+    [],
+  );
+
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
-    getScrollElement: () => tableScrollRef.current,
-    estimateSize: () => 56,
-    overscan: 8,
-    initialRect: { width: 900, height: 480 },
+    getScrollElement: () => tableScrollEl,
+    getItemKey,
+    estimateSize,
+    measureElement: measureRow,
+    gap: gapSize,
+    overscan: isStacked ? 4 : 8,
+    initialRect: { width: isStacked ? 360 : 900, height: 480 },
   });
 
   const virtualItems = rowVirtualizer.getVirtualItems();
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start : 0;
-  const paddingBottom =
-    virtualItems.length > 0
-      ? rowVirtualizer.getTotalSize() - virtualItems[virtualItems.length - 1].end
-      : 0;
+  const lastVirtualItem =
+    virtualItems.length > 0 ? virtualItems[virtualItems.length - 1] : null;
+  const trailingGap =
+    lastVirtualItem && lastVirtualItem.index < filtered.length - 1 ? gapSize : 0;
+  const paddingBottom = lastVirtualItem
+    ? Math.max(0, rowVirtualizer.getTotalSize() - lastVirtualItem.end - trailingGap)
+    : 0;
 
   function toggleRow(id: number) {
     setSelectedIDs((prev) => {
@@ -939,7 +990,7 @@ export function ServersPage({
           </div>
         ) : (
           <div
-            ref={tableScrollRef}
+            ref={setTableScrollEl}
             tabIndex={0}
             role="region"
             aria-label="Proxy servers"
@@ -970,7 +1021,7 @@ export function ServersPage({
               </thead>
               <tbody>
                 {paddingTop > 0 && (
-                  <tr aria-hidden="true">
+                  <tr aria-hidden="true" className="virtual-spacer">
                     <td colSpan={9} style={{ height: `${paddingTop}px`, padding: 0, border: 0 }} />
                   </tr>
                 )}
@@ -999,7 +1050,9 @@ export function ServersPage({
                       : `${p.address}:${p.port}`;
                   return (
                     <tr
-                      key={p.id}
+                      key={`${isStacked ? "m" : "d"}-${p.id}`}
+                      data-index={vRow.index}
+                      ref={rowVirtualizer.measureElement}
                       className={`server-row transition-colors hover:bg-[var(--bg-muted)] ${
                         isActive ? "bg-cyan-500/8" : ""
                       }`}
@@ -1378,7 +1431,7 @@ export function ServersPage({
                   );
                 })}
                 {paddingBottom > 0 && (
-                  <tr aria-hidden="true">
+                  <tr aria-hidden="true" className="virtual-spacer">
                     <td colSpan={9} style={{ height: `${paddingBottom}px`, padding: 0, border: 0 }} />
                   </tr>
                 )}

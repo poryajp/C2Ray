@@ -8,10 +8,12 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"c2ray/internal/aether"
 	"c2ray/internal/model"
+	"c2ray/internal/tun"
 	"c2ray/internal/xray/config"
 	"c2ray/internal/xray/updater"
 )
@@ -228,7 +230,7 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 	tunEnabled := appSettings.TUN.Enabled
 	if tunEnabled {
 		if caps := s.tunMgr.Capabilities(); !caps.Supported {
-			msg := fmt.Sprintf("Container TUN mode is enabled in settings but unavailable (%s); starting Xray without TUN", caps.Reason)
+			msg := fmt.Sprintf("TUN mode is enabled in settings but unavailable (%s); starting Xray without TUN", caps.Reason)
 			s.log.Warn(msg)
 			s.proc.AppendLog("c2ray", "warn", msg)
 			appSettings.TUN.Enabled = false
@@ -300,7 +302,16 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 
 	var tunBypassIPs []string
 	if tunEnabled {
+		prepared, prepErr := s.tunMgr.Prepare(ctx, appSettings.TUN)
+		if prepErr != nil {
+			s.log.Warn("TUN prepare failed", "err", prepErr)
+		} else if prepared.InterfaceName != "" {
+			opts.TUNInterfaceOverride = prepared.InterfaceName
+		}
 		tunBypassIPs = s.resolveTUNBypassIPs(ctx, targetProfile, opts, aetherProf)
+		if runtime.GOOS != "linux" && aetherProf != nil && upstreamProf == nil {
+			tunBypassIPs = append(tunBypassIPs, tun.AetherBypassCIDRs()...)
+		}
 	}
 
 	cfgBytes, err := config.GenerateMainConfig(targetProfile, appSettings, rules, opts)

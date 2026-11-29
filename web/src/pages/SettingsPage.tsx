@@ -70,6 +70,8 @@ export function SettingsPage({
   // TUN state
   const [tunStatus, setTunStatus] = useState<TUNStatusResponse | null>(null);
   const [togglingTUN, setTogglingTUN] = useState(false);
+  const [installingWintun, setInstallingWintun] = useState(false);
+  const [elevating, setElevating] = useState(false);
 
   // API Tokens
   const [tokens, setTokens] = useState<APIToken[]>([]);
@@ -195,6 +197,52 @@ export function SettingsPage({
       pushToast((err as Error).message, "error");
     } finally {
       setTogglingTUN(false);
+    }
+  }
+
+  async function handleInstallWintun() {
+    setInstallingWintun(true);
+    try {
+      const res = await api.installWintun({ use_proxy: Boolean(bootstrap?.core?.running) });
+      setTunStatus(res);
+      pushToast(t("settings.toastWintunInstalled"), "success");
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingWintun(false);
+    }
+  }
+
+  async function handleElevateAdmin() {
+    setElevating(true);
+    try {
+      const res = await api.elevateTUN();
+      if (res.already_elevated) {
+        const fresh = await api.getTUNStatus();
+        setTunStatus(fresh);
+        pushToast(t("settings.toastElevatedReady"), "success");
+        return;
+      }
+      if (res.restarting) {
+        pushToast(t("settings.toastElevating"), "info");
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          try {
+            const fresh = await api.getTUNStatus();
+            if (fresh.capabilities.admin_privileges) {
+              setTunStatus(fresh);
+              pushToast(t("settings.toastElevatedReady"), "success");
+              return;
+            }
+          } catch {
+            // Transient network error while old process hands off port to elevated instance.
+          }
+        }
+      }
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setElevating(false);
     }
   }
 
@@ -504,7 +552,7 @@ export function SettingsPage({
         </section>
       </div>
 
-      {/* Container TUN Mode + Backup/API Tokens */}
+      {/* Native TUN Mode + Backup/API Tokens */}
       <div className="grid gap-5 lg:grid-cols-2">
         <section className="glass-surface space-y-3 rounded-3xl p-5">
           <div className="flex items-center justify-between gap-2">
@@ -524,103 +572,242 @@ export function SettingsPage({
             />
           </div>
 
-          <div className="flex flex-wrap gap-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="rounded-md bg-[var(--bg-muted)] px-2 py-0.5 text-[var(--text-secondary)]">
               OS: {tunStatus?.capabilities.os ?? "..."}
             </span>
-            <span
-              className={`rounded-md px-2 py-0.5 ${
-                tunStatus?.capabilities.tun_device
-                  ? "bg-emerald-500/15 text-[var(--status-success)]"
-                  : "bg-red-500/12 text-[var(--status-danger)]"
-              }`}
-            >
-              /dev/net/tun
-            </span>
-            <span
-              className={`rounded-md px-2 py-0.5 ${
-                tunStatus?.capabilities.net_admin
-                  ? "bg-emerald-500/15 text-[var(--status-success)]"
-                  : "bg-red-500/12 text-[var(--status-danger)]"
-              }`}
-            >
-              CAP_NET_ADMIN
-            </span>
-            <span
-              className={`rounded-md px-2 py-0.5 ${
-                tunStatus?.capabilities.ip_command
-                  ? "bg-emerald-500/15 text-[var(--status-success)]"
-                  : "bg-red-500/12 text-[var(--status-danger)]"
-              }`}
-            >
-              iproute2
-            </span>
+            {tunStatus?.capabilities.os === "windows" ? (
+              <>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.admin_privileges
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  Administrator
+                </span>
+                {tunStatus.capabilities.can_elevate && (
+                  <button
+                    type="button"
+                    disabled={elevating}
+                    onClick={() => void handleElevateAdmin()}
+                    className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 font-semibold text-[var(--status-warning)] ring-1 ring-amber-500/30 hover:bg-amber-500/25 disabled:opacity-60"
+                  >
+                    <ShieldAlert className="h-3 w-3" />
+                    {elevating
+                      ? t("settings.tunRestartingAdmin")
+                      : t("settings.tunRestartAdmin")}
+                  </button>
+                )}
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.driver_ready
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  wintun.dll
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.xray_version_ok
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  Xray v26.10+
+                </span>
+                {tunStatus.capabilities.can_install_driver && (
+                  <button
+                    type="button"
+                    disabled={installingWintun}
+                    onClick={() => void handleInstallWintun()}
+                    className="inline-flex items-center gap-1 rounded-md bg-cyan-500/15 px-2 py-0.5 font-semibold text-[var(--brand-primary)] ring-1 ring-cyan-500/30 hover:bg-cyan-500/25 disabled:opacity-60"
+                  >
+                    <Download className="h-3 w-3" />
+                    {installingWintun
+                      ? t("settings.tunInstallingWintun")
+                      : t("settings.tunInstallWintun")}
+                  </button>
+                )}
+              </>
+            ) : tunStatus?.capabilities.os === "darwin" ? (
+              <>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.admin_privileges
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  Root (sudo)
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.driver_ready
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  utun
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.tools_ready
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  networksetup
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus.capabilities.xray_version_ok
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  Xray v26.10+
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus?.capabilities.tun_device
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  /dev/net/tun
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus?.capabilities.net_admin
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  CAP_NET_ADMIN
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    tunStatus?.capabilities.ip_command
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-red-500/12 text-[var(--status-danger)]"
+                  }`}
+                >
+                  iproute2
+                </span>
+              </>
+            )}
           </div>
 
           {!tunStatus?.capabilities.supported && tunStatus?.capabilities.reason && (
             <p className="rounded-xl bg-[var(--bg-muted)] px-3 py-2 text-xs text-[var(--text-muted)]">
               <bdi dir="ltr">{tunStatus.capabilities.reason}.</bdi>{" "}
-              {t("settings.tunNotSupported")}
+              {tunStatus.capabilities.os === "windows"
+                ? t("settings.tunHintWindows")
+                : tunStatus.capabilities.os === "darwin"
+                  ? t("settings.tunHintDarwin")
+                  : t("settings.tunNotSupported")}
             </p>
           )}
 
           {draft && (
-            <div className="grid gap-3 pt-1 sm:grid-cols-3">
-              <label className="block text-xs text-[var(--text-secondary)]">
-                {t("settings.tunInterface")}
-                <input
-                  type="text"
-                  value={draft.tun.interface_name}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      tun: { ...draft.tun, interface_name: e.target.value },
-                    })
-                  }
-                  className="c2ray-input mt-1 text-xs"
-                />
-              </label>
-              <label className="block text-xs text-[var(--text-secondary)]">
-                {t("settings.tunCidr")}
-                <input
-                  type="text"
-                  value={draft.tun.address}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      tun: { ...draft.tun, address: e.target.value },
-                    })
-                  }
-                  className="c2ray-input mt-1 text-xs"
-                />
-              </label>
-              <label className="block text-xs text-[var(--text-secondary)]">
-                {t("settings.tunMtuMark")}
-                <div className="mt-1 flex gap-1.5">
+            <div className="space-y-3 pt-1">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="block text-xs text-[var(--text-secondary)]">
+                  {t("settings.tunInterface")}
                   <input
-                    type="number"
-                    value={draft.tun.mtu}
+                    type="text"
+                    value={draft.tun.interface_name}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
-                        tun: { ...draft.tun, mtu: Number(e.target.value) },
+                        tun: { ...draft.tun, interface_name: e.target.value },
                       })
                     }
-                    className="c2ray-input text-xs"
+                    className="c2ray-input mt-1 text-xs"
                   />
+                </label>
+                <label className="block text-xs text-[var(--text-secondary)]">
+                  {t("settings.tunCidr")}
                   <input
-                    type="number"
-                    value={draft.tun.so_mark}
+                    type="text"
+                    value={draft.tun.address}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
-                        tun: { ...draft.tun, so_mark: Number(e.target.value) },
+                        tun: { ...draft.tun, address: e.target.value },
                       })
                     }
-                    className="c2ray-input text-xs"
+                    className="c2ray-input mt-1 text-xs"
                   />
-                </div>
-              </label>
+                </label>
+                <label className="block text-xs text-[var(--text-secondary)]">
+                  {tunStatus?.capabilities.os === "linux" || !tunStatus?.capabilities.os
+                    ? t("settings.tunMtuMark")
+                    : t("settings.tunMtu")}
+                  <div className="mt-1 flex gap-1.5">
+                    <input
+                      type="number"
+                      value={draft.tun.mtu}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          tun: { ...draft.tun, mtu: Number(e.target.value) },
+                        })
+                      }
+                      className="c2ray-input text-xs"
+                    />
+                    {(tunStatus?.capabilities.os === "linux" || !tunStatus?.capabilities.os) && (
+                      <input
+                        type="number"
+                        value={draft.tun.so_mark}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            tun: { ...draft.tun, so_mark: Number(e.target.value) },
+                          })
+                        }
+                        className="c2ray-input text-xs"
+                      />
+                    )}
+                  </div>
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-4 pt-0.5 text-xs text-[var(--text-secondary)]">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(draft.tun.enable_ipv6)}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        tun: { ...draft.tun, enable_ipv6: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>{t("settings.tunEnableIpv6")}</span>
+                </label>
+                {tunStatus?.capabilities.os === "windows" && (
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={draft.tun.wfp_block_leak ?? true}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          tun: { ...draft.tun, wfp_block_leak: e.target.checked },
+                        })
+                      }
+                    />
+                    <span>{t("settings.tunWfpBlockLeak")}</span>
+                  </label>
+                )}
+              </div>
             </div>
           )}
         </section>

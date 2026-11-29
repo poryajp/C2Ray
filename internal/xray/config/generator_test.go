@@ -130,12 +130,12 @@ func TestGenerateBalancerAndTestConfig(t *testing.T) {
 		t.Fatalf("expected 2 test inbounds")
 	}
 
-	// TUN mode inbound, sockopt.mark, and dns-out hijack
+	// TUN mode inbound, sockopt.mark, and dns-out hijack (Linux container behavior)
 	settings.TUN.Enabled = true
 	settings.TUN.InterfaceName = "c2ray0"
 	settings.TUN.SOFMark = 255
 	settings.TUN.DNSHijack = true
-	tunBytes, err := GenerateMainConfig(p1, settings, nil, GenerateOptions{APIPort: 10085})
+	tunBytes, err := GenerateMainConfig(p1, settings, nil, GenerateOptions{APIPort: 10085, TargetOS: "linux"})
 	if err != nil {
 		t.Fatalf("TUN GenerateMainConfig failed: %v", err)
 	}
@@ -148,6 +148,68 @@ func TestGenerateBalancerAndTestConfig(t *testing.T) {
 	proxyStream := tunDoc["outbounds"].([]any)[0].(map[string]any)["streamSettings"].(map[string]any)
 	if int(proxyStream["sockopt"].(map[string]any)["mark"].(float64)) != 255 {
 		t.Fatalf("expected sockopt.mark=255 on proxy outbound")
+	}
+}
+
+func TestGenerateTUNCrossPlatform(t *testing.T) {
+	p1 := model.Profile{
+		ID: 10, Remark: "Node A", Protocol: "vless", Address: "a.example.com", Port: 443,
+		Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+	}
+
+	// 1. Windows IPv4-only + WFP leak block + NO sockopt.mark
+	winSettings := model.DefaultSettings()
+	winSettings.TUN.Enabled = true
+	winSettings.TUN.WFPBlockLeak = true
+	winSettings.TUN.EnableIPv6 = false
+	winRaw, err := GenerateMainConfig(p1, winSettings, nil, GenerateOptions{APIPort: 10085, TargetOS: "windows"})
+	if err != nil {
+		t.Fatalf("windows GenerateMainConfig: %v", err)
+	}
+	var winDoc map[string]any
+	if err := json.Unmarshal(winRaw, &winDoc); err != nil {
+		t.Fatal(err)
+	}
+	winInb := winDoc["inbounds"].([]any)[3].(map[string]any)["settings"].(map[string]any)
+	if winInb["name"] != "c2ray0" || winInb["autoOutboundsInterface"] != "auto" || winInb["guid"] != windowsWintunGUID {
+		t.Fatalf("unexpected windows tun settings: %+v", winInb)
+	}
+	if len(winInb["autoSystemRoutingTable"].([]any)) != 1 || winInb["autoSystemRoutingTable"].([]any)[0] != "0.0.0.0/0" {
+		t.Fatalf("expected IPv4-only autoSystemRoutingTable, got %+v", winInb["autoSystemRoutingTable"])
+	}
+	if len(winInb["autoSystemWfpBlockLeak"].([]any)) != 2 {
+		t.Fatalf("expected WFP leak block entries, got %+v", winInb["autoSystemWfpBlockLeak"])
+	}
+	if stream, ok := winDoc["outbounds"].([]any)[0].(map[string]any)["streamSettings"].(map[string]any); ok {
+		if sock, ok := stream["sockopt"].(map[string]any); ok {
+			if _, hasMark := sock["mark"]; hasMark {
+				t.Fatalf("windows outbound must not emit Linux sockopt.mark: %+v", sock)
+			}
+		}
+	}
+
+	// 2. macOS Dual-Stack IPv6 + normalized utun10 + NO sockopt.mark
+	macSettings := model.DefaultSettings()
+	macSettings.TUN.Enabled = true
+	macSettings.TUN.InterfaceName = "c2ray0"
+	macSettings.TUN.EnableIPv6 = true
+	macRaw, err := GenerateMainConfig(p1, macSettings, nil, GenerateOptions{APIPort: 10085, TargetOS: "darwin"})
+	if err != nil {
+		t.Fatalf("darwin GenerateMainConfig: %v", err)
+	}
+	var macDoc map[string]any
+	if err := json.Unmarshal(macRaw, &macDoc); err != nil {
+		t.Fatal(err)
+	}
+	macInb := macDoc["inbounds"].([]any)[3].(map[string]any)["settings"].(map[string]any)
+	if macInb["name"] != "utun10" || macInb["autoOutboundsInterface"] != "auto" {
+		t.Fatalf("unexpected darwin tun settings: %+v", macInb)
+	}
+	if len(macInb["gateway"].([]any)) != 2 || len(macInb["autoSystemRoutingTable"].([]any)) != 2 {
+		t.Fatalf("expected dual-stack gateway and autoSystemRoutingTable on darwin, got %+v", macInb)
+	}
+	if _, hasWFP := macInb["autoSystemWfpBlockLeak"]; hasWFP {
+		t.Fatalf("darwin must not emit Windows WFP field")
 	}
 }
 

@@ -141,9 +141,13 @@ func (m *Manager) APIPort() int {
 	return m.apiPort
 }
 
-// BinPath returns the full path to the managed Xray executable.
+// BinPath returns the full absolute path to the managed Xray executable.
 func (m *Manager) BinPath() string {
-	return filepath.Join(m.binDir, updater.BinaryName())
+	p := filepath.Join(m.binDir, updater.BinaryName())
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
 }
 
 // ValidateConfig checks a generated JSON configuration using `xray run -test`.
@@ -165,6 +169,9 @@ func (m *Manager) ValidateConfig(ctx context.Context, configJSON []byte) error {
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, binPath, "run", "-test", "-c", testPath)
+	if absBin, err := filepath.Abs(m.binDir); err == nil {
+		cmd.Dir = absBin
+	}
 	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+m.assetsDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -218,6 +225,10 @@ func (m *Manager) launch(cfgPath string, profileID int64, remark string) error {
 	runCtx, cancel := context.WithCancel(context.Background())
 
 	cmd := exec.CommandContext(runCtx, binPath, "run", "-c", cfgPath)
+	if absBin, err := filepath.Abs(m.binDir); err == nil {
+		cmd.Dir = absBin
+	}
+	configureCmdForGracefulStop(cmd)
 	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+m.assetsDir)
 
 	stdout, err := cmd.StdoutPipe()
@@ -281,8 +292,8 @@ func (m *Manager) Stop() error {
 
 	done := make(chan struct{})
 	go func() {
-		// Wait briefly for process teardown without blocking indefinitely.
-		for i := 0; i < 30; i++ {
+		// Wait briefly for graceful TUN/WFP teardown before forcing process kill.
+		for i := 0; i < 40; i++ {
 			m.mu.RLock()
 			stillRunning := m.running && m.cmd == cmd
 			m.mu.RUnlock()

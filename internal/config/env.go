@@ -21,6 +21,7 @@ type Config struct {
 	AutoInstallAether bool
 	AutoStartCore     bool
 	MirrorURL         string
+	WaitPID           int
 }
 
 // Load reads configuration from CLI flags and environment variables with sane defaults.
@@ -49,6 +50,7 @@ func Load() Config {
 	fs.BoolVar(&cfg.AutoInstallXray, "auto-install-xray", cfg.AutoInstallXray, "Auto-download Xray and Geo files on first boot if missing")
 	fs.BoolVar(&cfg.AutoInstallAether, "auto-install-aether", cfg.AutoInstallAether, "Auto-download Aether on first boot if missing")
 	fs.BoolVar(&cfg.AutoStartCore, "auto-start", cfg.AutoStartCore, "Auto-start core on boot when an active profile exists")
+	fs.IntVar(&cfg.WaitPID, "wait-pid", 0, "Internal: wait for prior PID to exit before binding ports")
 	_ = fs.Parse(os.Args[1:])
 
 	if abs, err := filepath.Abs(cfg.DataDir); err == nil {

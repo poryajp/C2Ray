@@ -482,6 +482,17 @@ export const toggleTUN = (enabled: boolean) =>
     body: JSON.stringify({ enabled }),
   });
 
+export const installWintun = (payload: { use_proxy?: boolean; mirror_url?: string } = {}) =>
+  request<TUNStatusResponse>("/api/v1/tun/wintun/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const elevateTUN = () =>
+  request<{ restarting?: boolean; already_elevated?: boolean }>("/api/v1/tun/elevate", {
+    method: "POST",
+  });
+
 // Backup & Restore
 export const restoreBackup = (bundle: unknown) =>
   request<{

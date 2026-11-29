@@ -15,9 +15,10 @@ import (
 	"c2ray/internal/model"
 )
 
-func detectCapabilities() Capabilities {
+func (m *Manager) detectCapabilities() Capabilities {
 	caps := Capabilities{
-		OS: runtime.GOOS,
+		OS:            runtime.GOOS,
+		XrayVersionOK: true,
 	}
 
 	if _, err := os.Stat("/dev/net/tun"); err == nil {
@@ -27,6 +28,9 @@ func detectCapabilities() Capabilities {
 		caps.IPCommand = true
 	}
 	caps.NetAdmin = hasCapNetAdmin()
+	caps.AdminPrivileges = caps.NetAdmin
+	caps.DriverReady = caps.TunDevice
+	caps.ToolsReady = caps.IPCommand
 
 	var missing []string
 	if !caps.TunDevice {
@@ -45,6 +49,16 @@ func detectCapabilities() Capabilities {
 		caps.Reason = strings.Join(missing, "; ")
 	}
 	return caps
+}
+
+func (m *Manager) preparePlatform(_ context.Context, cfg model.TUNSettings) (PreparedInfo, error) {
+	info := PreparedInfo{
+		InterfaceName: NormalizeInterfaceName("linux", cfg.InterfaceName),
+	}
+	m.mu.Lock()
+	m.prepared = info
+	m.mu.Unlock()
+	return info, nil
 }
 
 func hasCapNetAdmin() bool {
@@ -68,15 +82,12 @@ func hasCapNetAdmin() bool {
 }
 
 func (m *Manager) setupPlatform(ctx context.Context, cfg model.TUNSettings, serverIPs []string) error {
-	caps := detectCapabilities()
+	caps := m.detectCapabilities()
 	if !caps.Supported {
 		return fmt.Errorf("TUN unsupported: %s", caps.Reason)
 	}
 
-	iface := cfg.InterfaceName
-	if iface == "" {
-		iface = "c2ray0"
-	}
+	iface := NormalizeInterfaceName("linux", cfg.InterfaceName)
 
 	// Wait briefly for Xray to create the TUN network interface.
 	ready := false

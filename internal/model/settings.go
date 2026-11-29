@@ -83,7 +83,7 @@ type FailoverSettings struct {
 	CooldownSec   int  `json:"cooldown_sec"`
 }
 
-// TUNSettings configures container-native TUN mode and Linux policy routing.
+// TUNSettings configures native TUN mode across Linux, Windows, and macOS.
 type TUNSettings struct {
 	Enabled       bool   `json:"enabled"`
 	InterfaceName string `json:"interface_name"`
@@ -95,6 +95,8 @@ type TUNSettings struct {
 	RouteTable    int    `json:"route_table"`
 	DNSHijack     bool   `json:"dns_hijack"`
 	Stack         string `json:"stack"`
+	WFPBlockLeak  bool   `json:"wfp_block_leak"`
+	EnableIPv6    bool   `json:"enable_ipv6"`
 }
 
 // AppSettings aggregates all configurable subsystems persisted in SQLite.
@@ -186,6 +188,8 @@ func DefaultSettings() AppSettings {
 			RouteTable:    100,
 			DNSHijack:     true,
 			Stack:         "system",
+			WFPBlockLeak:  true,
+			EnableIPv6:    false,
 		},
 	}
 }

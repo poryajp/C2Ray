@@ -58,6 +58,7 @@ type Server struct {
 
 	mu               sync.Mutex
 	activeBalancerID int64
+	onShutdown       func()
 }
 
 // NewServer creates a configured HTTP API and UI Server.
@@ -97,6 +98,8 @@ func NewServer(
 		},
 	)
 	runner.ConfigureAether(aetherMgr.BinPath, cfg.AetherDir(), aetherMgr.ActiveSession)
+	tunMgr := tun.NewManager()
+	tunMgr.Configure(cfg.BinDir(), cfg.TmpDir(), func() string { return procMgr.Status().Version })
 	srv := &Server{
 		store:          st,
 		settings:       store.NewSettingsRepo(st),
@@ -110,7 +113,7 @@ func NewServer(
 		traffic:        store.NewTrafficRepo(st),
 		tokens:         store.NewTokenRepo(st),
 		tester:         runner,
-		tunMgr:         tun.NewManager(),
+		tunMgr:         tunMgr,
 		auth:           authSvc,
 		proc:           procMgr,
 		aether:         aetherMgr,
@@ -157,6 +160,22 @@ func (s *Server) AetherManager() *aether.Manager {
 // TUNManager exposes the TUN lifecycle manager for startup/shutdown cleanup.
 func (s *Server) TUNManager() *tun.Manager {
 	return s.tunMgr
+}
+
+// SetShutdownFunc registers a callback to gracefully terminate the process (used for Windows UAC elevation).
+func (s *Server) SetShutdownFunc(fn func()) {
+	s.mu.Lock()
+	s.onShutdown = fn
+	s.mu.Unlock()
+}
+
+func (s *Server) triggerShutdown() {
+	s.mu.Lock()
+	fn := s.onShutdown
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // StartActiveIfReady auto-starts Xray on boot if an active profile exists and Xray is installed.
@@ -300,6 +319,8 @@ func (s *Server) Handler() http.Handler {
 	// Wave 3: TUN, Backup/Restore, API Tokens
 	mux.Handle("GET /api/v1/tun/status", s.requireAuth(http.HandlerFunc(s.handleTUNStatus)))
 	mux.Handle("POST /api/v1/tun/toggle", s.requireAuth(http.HandlerFunc(s.handleTUNToggle)))
+	mux.Handle("POST /api/v1/tun/wintun/install", s.requireAuth(http.HandlerFunc(s.handleTUNInstallWintun)))
+	mux.Handle("POST /api/v1/tun/elevate", s.requireAuth(http.HandlerFunc(s.handleTUNElevate)))
 	mux.Handle("GET /api/v1/backup/export", s.requireAuth(http.HandlerFunc(s.handleBackupExport)))
 	mux.Handle("POST /api/v1/backup/import", s.requireAuth(http.HandlerFunc(s.handleBackupImport)))
 	mux.Handle("GET /api/v1/tokens", s.requireAuth(http.HandlerFunc(s.handleTokensList)))

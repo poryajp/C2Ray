@@ -410,6 +410,8 @@ export interface TUNSettings {
   route_table: number;
   dns_hijack: boolean;
   stack: string;
+  wfp_block_leak?: boolean;
+  enable_ipv6?: boolean;
 }
 
 export interface AppSettings {
@@ -431,6 +433,12 @@ export interface TUNCapabilities {
   tun_device: boolean;
   net_admin: boolean;
   ip_command: boolean;
+  admin_privileges?: boolean;
+  driver_ready?: boolean;
+  tools_ready?: boolean;
+  xray_version_ok?: boolean;
+  can_install_driver?: boolean;
+  can_elevate?: boolean;
   reason?: string;
 }
 
@@ -438,6 +446,7 @@ export interface TUNStatusResponse {
   capabilities: TUNCapabilities;
   active: boolean;
   settings: TUNSettings;
+  path?: string;
 }
 
 export interface APIToken {

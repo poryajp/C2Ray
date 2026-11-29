@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
 	"c2ray/internal/model"
+	"c2ray/internal/tun"
 	"c2ray/internal/xray/config"
+	"c2ray/internal/xray/updater"
 )
 
 func (s *Server) handleTUNStatus(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +96,121 @@ func (s *Server) handleTUNToggle(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type installWintunRequest struct {
+	UseProxy  bool   `json:"use_proxy"`
+	MirrorURL string `json:"mirror_url"`
+}
+
+func (s *Server) handleTUNInstallWintun(w http.ResponseWriter, r *http.Request) {
+	if runtime.GOOS != "windows" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "wintun.dll is only required on Windows"})
+		return
+	}
+	var body installWintunRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	}
+	mirror := strings.TrimSpace(body.MirrorURL)
+	if mirror == "" {
+		mirror = s.cfg.MirrorURL
+	}
+
+	client := updater.HTTPClient(body.UseProxy && s.proc.Status().Running, s.currentSocksPort(r.Context()), 2*time.Minute)
+	s.proc.AppendLog("c2ray", "info", "installing wintun.dll...")
+
+	destPath, err := s.tunMgr.InstallWintun(r.Context(), tun.WintunInstallOptions{
+		BinDir:    s.cfg.BinDir(),
+		TmpDir:    s.cfg.TmpDir(),
+		MirrorURL: mirror,
+		Client:    client,
+		OnProgress: func(stage string, dl, total int64) {
+			var pct float64
+			switch stage {
+			case "downloading":
+				pct = 20
+			case "verifying":
+				pct = 75
+			case "extracting":
+				pct = 90
+			case "done":
+				pct = 100
+			}
+			s.hub.Broadcast("download_progress", updater.DownloadProgress{
+				Task:            "wintun",
+				Stage:           stage,
+				Filename:        "wintun.dll",
+				FileIndex:       1,
+				FileCount:       1,
+				DownloadedBytes: dl,
+				TotalBytes:      total,
+				Percent:         pct,
+				FilePercent:     pct,
+				Message:         "Installing wintun.dll (" + stage + ")",
+			})
+		},
+	})
+	if err != nil {
+		s.proc.AppendLog("c2ray", "error", "wintun install failed: "+err.Error())
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.proc.AppendLog("c2ray", "info", "installed wintun.dll at "+destPath)
+	appSettings, err := s.settings.GetAll(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"capabilities": s.tunMgr.Capabilities(),
+		"active":       s.tunMgr.Active(),
+		"settings":     appSettings.TUN,
+		"path":         destPath,
+	})
+}
+
+func (s *Server) handleTUNElevate(w http.ResponseWriter, r *http.Request) {
+	if runtime.GOOS != "windows" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Administrator elevation is only supported on Windows"})
+		return
+	}
+
+	clientIP := strings.TrimSpace(s.clientIP(r))
+	ip := net.ParseIP(clientIP)
+	if ip == nil || !ip.IsLoopback() {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Administrator elevation can only be triggered from localhost (127.0.0.1)"})
+		return
+	}
+
+	if s.tunMgr.Capabilities().AdminPrivileges {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"already_elevated": true,
+			"restarting":       false,
+		})
+		return
+	}
+
+	if err := tun.ElevateSelf(s.cfg.DataDir); err != nil {
+		s.log.Warn("windows UAC self-elevation failed", "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.log.Info("launching elevated c2ray instance; shutting down current instance")
+	s.proc.AppendLog("c2ray", "info", "restarting as Windows Administrator...")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"restarting": true,
+	})
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
+
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		s.triggerShutdown()
+	}()
+}
+
 func (s *Server) rollbackTUN(ctx context.Context, _ interface{}) {
 	_ = s.tunMgr.Cleanup()
 	appSettings, err := s.settings.GetAll(ctx)
@@ -111,19 +229,20 @@ func (s *Server) applyTUNForSettings(ctx context.Context, tunCfg model.TUNSettin
 		_ = s.tunMgr.Cleanup()
 		return &tunSetupError{err: err}
 	}
-	iface := tunCfg.InterfaceName
-	if iface == "" {
-		iface = "c2ray0"
-	}
+	iface := tun.NormalizeInterfaceName(runtime.GOOS, tunCfg.InterfaceName)
 	addr := tunCfg.Address
 	if addr == "" {
 		addr = "172.19.0.1/30"
 	}
-	table := tunCfg.RouteTable
-	if table <= 0 {
-		table = 100
+	if runtime.GOOS == "linux" {
+		table := tunCfg.RouteTable
+		if table <= 0 {
+			table = 100
+		}
+		s.proc.AppendLog("c2ray", "info", fmt.Sprintf("Container TUN active on %s (%s, table %d)", iface, addr, table))
+	} else {
+		s.proc.AppendLog("c2ray", "info", fmt.Sprintf("Native TUN active on %s (%s, os=%s)", iface, addr, runtime.GOOS))
 	}
-	s.proc.AppendLog("c2ray", "info", fmt.Sprintf("Container TUN active on %s (%s, table %d)", iface, addr, table))
 	return nil
 }
 
@@ -163,8 +282,12 @@ func (s *Server) reapplyTUNAfterAutoRestart() {
 		target = *active
 	}
 
-	aetherProf, _ := config.FindActiveAetherProfile(target, opts)
+	_, _ = s.tunMgr.Prepare(ctx, appSettings.TUN)
+	aetherProf, upstreamProf := config.FindActiveAetherProfile(target, opts)
 	bypassIPs := s.resolveTUNBypassIPs(ctx, target, opts, aetherProf)
+	if runtime.GOOS != "linux" && aetherProf != nil && upstreamProf == nil {
+		bypassIPs = append(bypassIPs, tun.AetherBypassCIDRs()...)
+	}
 	_ = s.applyTUNForSettings(ctx, appSettings.TUN, bypassIPs)
 }
 

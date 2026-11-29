@@ -3,24 +3,29 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"c2ray/internal/model"
+	"c2ray/internal/tun"
 )
 
 // GenerateOptions specifies runtime generation parameters outside AppSettings.
 type GenerateOptions struct {
-	APIPort            int
-	AetherPort         int
-	AetherUpstreamPort int
-	AssetsDir          string
-	TestOnly           bool
-	Balancer           *model.BalancerGroup
-	BalancerMembers    []model.Profile
-	AllProfiles        map[int64]model.Profile
-	ExtraInbounds      []model.ExtraInbound
+	APIPort              int
+	AetherPort           int
+	AetherUpstreamPort   int
+	AssetsDir            string
+	TestOnly             bool
+	TargetOS             string
+	TUNInterfaceOverride string
+	Balancer             *model.BalancerGroup
+	BalancerMembers      []model.Profile
+	AllProfiles          map[int64]model.Profile
+	ExtraInbounds        []model.ExtraInbound
 }
 
 // FindActiveAetherProfile scans the active profile (or balancer members, relay hops, and enabled pinned inbounds)
@@ -96,6 +101,16 @@ func BuildOutboundChain(
 	baseTag string,
 	allProfiles map[int64]model.Profile,
 ) ([]map[string]any, error) {
+	return buildOutboundChainWithOS(p, settings, baseTag, allProfiles, runtime.GOOS)
+}
+
+func buildOutboundChainWithOS(
+	p model.Profile,
+	settings model.AppSettings,
+	baseTag string,
+	allProfiles map[int64]model.Profile,
+	targetOS string,
+) ([]map[string]any, error) {
 	if baseTag == "" {
 		baseTag = "proxy"
 	}
@@ -145,7 +160,7 @@ func BuildOutboundChain(
 			hopSettings.Fragment.Enabled = false
 			hopSettings.TUN.Enabled = false
 		}
-		ob, err := BuildOutbound(h.profile, hopSettings, h.tag)
+		ob, err := buildOutboundWithOS(h.profile, hopSettings, h.tag, targetOS)
 		if err != nil {
 			return nil, err
 		}
@@ -170,6 +185,10 @@ func BuildOutboundChain(
 
 // BuildOutbound constructs an Xray outbound JSON object for a given profile.
 func BuildOutbound(p model.Profile, settings model.AppSettings, tag string) (map[string]any, error) {
+	return buildOutboundWithOS(p, settings, tag, runtime.GOOS)
+}
+
+func buildOutboundWithOS(p model.Profile, settings model.AppSettings, tag, targetOS string) (map[string]any, error) {
 	if tag == "" {
 		tag = "proxy"
 	}
@@ -290,7 +309,7 @@ func BuildOutbound(p model.Profile, settings model.AppSettings, tag string) (map
 			},
 		}
 		applyOutboundRootOpts(socksOut, p.Settings.SendThrough, p.Settings.TargetStrategy)
-		socksStream, err := buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN)
+		socksStream, err := buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS)
 		if err != nil {
 			return nil, err
 		}
@@ -365,7 +384,7 @@ func BuildOutbound(p model.Profile, settings model.AppSettings, tag string) (map
 			targetStrategy = strings.TrimSpace(p.Settings.WGDomainStrategy)
 		}
 		applyOutboundRootOpts(wgOut, p.Settings.SendThrough, targetStrategy)
-		wgStream, err := buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN)
+		wgStream, err := buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS)
 		if err != nil {
 			return nil, err
 		}
@@ -413,7 +432,7 @@ func BuildOutbound(p model.Profile, settings model.AppSettings, tag string) (map
 
 	applyOutboundRootOpts(out, p.Settings.SendThrough, p.Settings.TargetStrategy)
 
-	stream, err := buildStreamSettings(p, settings)
+	stream, err := buildStreamSettings(p, settings, targetOS)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +467,7 @@ func applyOutboundRootOpts(out map[string]any, sendThrough, targetStrategy strin
 	}
 }
 
-func buildMinimalStreamSettings(finalMaskJSON, sockoptJSON string, fragmentEnabled bool, tunCfg model.TUNSettings) (map[string]any, error) {
+func buildMinimalStreamSettings(finalMaskJSON, sockoptJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string) (map[string]any, error) {
 	stream := map[string]any{}
 	if strings.TrimSpace(finalMaskJSON) != "" {
 		var fm any
@@ -457,7 +476,7 @@ func buildMinimalStreamSettings(finalMaskJSON, sockoptJSON string, fragmentEnabl
 		}
 		stream["finalmask"] = fm
 	}
-	sockopt, err := buildSockopt(sockoptJSON, fragmentEnabled, tunCfg)
+	sockopt, err := buildSockopt(sockoptJSON, fragmentEnabled, tunCfg, targetOS)
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +501,7 @@ func shouldSkipMux(p model.Profile) bool {
 	return netName == "xhttp" || netName == "splithttp"
 }
 
-func buildSockopt(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings) (map[string]any, error) {
+func buildSockopt(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string) (map[string]any, error) {
 	sockopt := map[string]any{}
 	if strings.TrimSpace(rawJSON) != "" {
 		if err := json.Unmarshal([]byte(rawJSON), &sockopt); err != nil {
@@ -494,13 +513,13 @@ func buildSockopt(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings
 			sockopt["dialerProxy"] = "fragment"
 		}
 	}
-	if tunCfg.Enabled && tunCfg.SOFMark > 0 {
+	if tunCfg.Enabled && tunCfg.SOFMark > 0 && strings.EqualFold(targetOS, "linux") {
 		sockopt["mark"] = tunCfg.SOFMark
 	}
 	return sockopt, nil
 }
 
-func buildStreamSettings(p model.Profile, settings model.AppSettings) (map[string]any, error) {
+func buildStreamSettings(p model.Profile, settings model.AppSettings, targetOS string) (map[string]any, error) {
 	proto := strings.ToLower(strings.TrimSpace(p.Protocol))
 	network := strings.ToLower(strings.TrimSpace(p.Settings.Network))
 	if network == "" {
@@ -534,7 +553,7 @@ func buildStreamSettings(p model.Profile, settings model.AppSettings) (map[strin
 
 	// For plain HTTP proxy without TLS, omit redundant tcp/none boilerplate unless sockopt/finalmask exist.
 	if proto == "http" && tlsMode == "none" {
-		return buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN)
+		return buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS)
 	}
 
 	stream := map[string]any{
@@ -776,7 +795,7 @@ func buildStreamSettings(p model.Profile, settings model.AppSettings) (map[strin
 		}
 	}
 
-	sockopt, err := buildSockopt(p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN)
+	sockopt, err := buildSockopt(p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS)
 	if err != nil {
 		return nil, err
 	}
@@ -871,6 +890,10 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	} else if settings.Core.AetherListenPort <= 0 {
 		settings.Core.AetherListenPort = 1819
 	}
+	targetOS := strings.ToLower(strings.TrimSpace(opts.TargetOS))
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
 
 	var warnings []string
 	if opts.Balancer == nil && p.IsCustom && strings.TrimSpace(p.Settings.CustomJSON) != "" {
@@ -940,24 +963,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	}
 
 	if settings.TUN.Enabled {
-		tunName := settings.TUN.InterfaceName
-		if tunName == "" {
-			tunName = "c2ray0"
-		}
-		mtu := settings.TUN.MTU
-		if mtu <= 0 {
-			mtu = 1500
-		}
-		inbounds = append(inbounds, map[string]any{
-			"tag":      "tun-in",
-			"protocol": "tun",
-			"settings": map[string]any{
-				"name":      tunName,
-				"MTU":       mtu,
-				"userLevel": 0,
-			},
-			"sniffing": sniffing,
-		})
+		inbounds = append(inbounds, buildTUNInbound(settings, opts, targetOS, sniffing))
 	}
 
 	// Extra user-configured inbounds (SOCKS5, HTTP, Dokodemo-door TProxy/Redirect) + optional port-to-node pinning.
@@ -1059,7 +1065,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 				continue
 			}
 			tag := fmt.Sprintf("proxy-%d", m.ID)
-			chain, err := BuildOutboundChain(m, settings, tag, opts.AllProfiles)
+			chain, err := buildOutboundChainWithOS(m, settings, tag, opts.AllProfiles, targetOS)
 			if err != nil {
 				return nil, warnings, err
 			}
@@ -1100,7 +1106,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 		}
 		balancersCfg = []any{balEntry}
 	} else {
-		chain, err := BuildOutboundChain(p, settings, "proxy", opts.AllProfiles)
+		chain, err := buildOutboundChainWithOS(p, settings, "proxy", opts.AllProfiles, targetOS)
 		if err != nil {
 			return nil, warnings, err
 		}
@@ -1113,7 +1119,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	// Emit any pinned outbounds referenced by ExtraInbounds
 	for _, pid := range pinnedProfileIDs {
 		if targetProf, ok := opts.AllProfiles[pid]; ok {
-			chain, err := BuildOutboundChain(targetProf, settings, fmt.Sprintf("pinned-%d", pid), opts.AllProfiles)
+			chain, err := buildOutboundChainWithOS(targetProf, settings, fmt.Sprintf("pinned-%d", pid), opts.AllProfiles, targetOS)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("Extra inbound pinned server %q error: %v", targetProf.Remark, err))
 				continue
@@ -1141,7 +1147,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 				"ip":   "127.0.0.1",
 			},
 		})
-		upChain, err := BuildOutboundChain(*upstreamProf, settings, "aether-upstream-out", opts.AllProfiles)
+		upChain, err := buildOutboundChainWithOS(*upstreamProf, settings, "aether-upstream-out", opts.AllProfiles, targetOS)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("Aether upstream relay %q error: %v", upstreamProf.Remark, err))
 		} else {
@@ -1156,7 +1162,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 
 	if settings.Fragment.Enabled {
 		fragSockopt := map[string]any{"tcpNoDelay": true}
-		if settings.TUN.Enabled && settings.TUN.SOFMark > 0 {
+		if settings.TUN.Enabled && settings.TUN.SOFMark > 0 && targetOS == "linux" {
 			fragSockopt["mark"] = settings.TUN.SOFMark
 		}
 		outbounds = append(outbounds, map[string]any{
@@ -1176,7 +1182,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 		})
 	}
 	directOut := map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{}}
-	if settings.TUN.Enabled && settings.TUN.SOFMark > 0 {
+	if settings.TUN.Enabled && settings.TUN.SOFMark > 0 && targetOS == "linux" {
 		directOut["streamSettings"] = map[string]any{
 			"sockopt": map[string]any{"mark": settings.TUN.SOFMark},
 		}
@@ -1531,4 +1537,108 @@ func containsGeoPrefix(entries []string) bool {
 		}
 	}
 	return false
+}
+
+const windowsWintunGUID = "c2a1b4e0-7d3f-4e1a-9b2c-8f6e5d4c3b2a"
+
+func buildTUNInbound(settings model.AppSettings, opts GenerateOptions, targetOS string, sniffing map[string]any) map[string]any {
+	rawName := strings.TrimSpace(opts.TUNInterfaceOverride)
+	if rawName == "" {
+		rawName = settings.TUN.InterfaceName
+	}
+	tunName := tun.NormalizeInterfaceName(targetOS, rawName)
+
+	mtu := settings.TUN.MTU
+	if mtu <= 0 {
+		mtu = 1500
+	}
+	gatewayIPv4 := strings.TrimSpace(settings.TUN.Address)
+	if gatewayIPv4 == "" {
+		gatewayIPv4 = "172.19.0.1/30"
+	}
+
+	switch targetOS {
+	case "windows":
+		gateways := []string{gatewayIPv4}
+		routes := []string{"0.0.0.0/0"}
+		if settings.TUN.EnableIPv6 {
+			gateways = append(gateways, "fc00::1/64")
+			routes = append(routes, "::/0")
+		}
+		tunSet := map[string]any{
+			"name":                   tunName,
+			"desc":                   "c2ray Wintun",
+			"guid":                   windowsWintunGUID,
+			"mtu":                    mtu,
+			"gateway":                gateways,
+			"dns":                    extractTUNInterfaceDNS(settings.DNS.RemoteServers),
+			"userLevel":              0,
+			"autoOutboundsInterface": "auto",
+		}
+		if settings.TUN.AutoRoute {
+			tunSet["autoSystemRoutingTable"] = routes
+			if settings.TUN.WFPBlockLeak {
+				tunSet["autoSystemWfpBlockLeak"] = []string{"dns", "misconfigtun"}
+			}
+		}
+		return map[string]any{
+			"tag":      "tun-in",
+			"protocol": "tun",
+			"settings": tunSet,
+			"sniffing": sniffing,
+		}
+	case "darwin":
+		gateways := []string{gatewayIPv4}
+		routes := []string{"0.0.0.0/0"}
+		if settings.TUN.EnableIPv6 {
+			gateways = append(gateways, "fc00::1/64")
+			routes = append(routes, "::/0")
+		}
+		tunSet := map[string]any{
+			"name":                   tunName,
+			"mtu":                    mtu,
+			"gateway":                gateways,
+			"userLevel":              0,
+			"autoOutboundsInterface": "auto",
+		}
+		if settings.TUN.AutoRoute {
+			tunSet["autoSystemRoutingTable"] = routes
+		}
+		return map[string]any{
+			"tag":      "tun-in",
+			"protocol": "tun",
+			"settings": tunSet,
+			"sniffing": sniffing,
+		}
+	default:
+		return map[string]any{
+			"tag":      "tun-in",
+			"protocol": "tun",
+			"settings": map[string]any{
+				"name":      tunName,
+				"MTU":       mtu,
+				"userLevel": 0,
+			},
+			"sniffing": sniffing,
+		}
+	}
+}
+
+func extractTUNInterfaceDNS(remote []string) []string {
+	var ips []string
+	seen := map[string]bool{}
+	for _, entry := range remote {
+		s := strings.TrimSpace(entry)
+		if ip := net.ParseIP(s); ip != nil && ip.To4() != nil {
+			canon := ip.String()
+			if !seen[canon] {
+				seen[canon] = true
+				ips = append(ips, canon)
+			}
+		}
+	}
+	if len(ips) == 0 {
+		return []string{"1.1.1.1", "8.8.8.8"}
+	}
+	return ips
 }

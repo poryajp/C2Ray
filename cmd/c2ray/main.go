@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"c2ray/internal/model"
 	"c2ray/internal/scheduler"
 	"c2ray/internal/store"
+	"c2ray/internal/tun"
 	"c2ray/internal/version"
 	"c2ray/internal/xray/process"
 	"c2ray/internal/xray/updater"
@@ -30,6 +32,11 @@ import (
 func main() {
 	cfg := config.Load()
 	log := logger.New(cfg.LogLevel, cfg.LogJSON)
+
+	if cfg.WaitPID > 0 {
+		log.Info("waiting for previous c2ray instance to exit", "pid", cfg.WaitPID)
+		tun.WaitForPIDExit(cfg.WaitPID, 12*time.Second)
+	}
 
 	if err := cfg.EnsureDirs(); err != nil {
 		log.Error("failed to initialize data directories", "err", err)
@@ -105,6 +112,13 @@ func main() {
 	}
 
 	srv := api.NewServer(st, authSvc, procMgr, hub, cfg, log, staticFS)
+	shutdownCh := make(chan struct{})
+	var shutdownOnce sync.Once
+	srv.SetShutdownFunc(func() {
+		shutdownOnce.Do(func() {
+			close(shutdownCh)
+		})
+	})
 	// Clean up any leftover TUN policy routes from an unclean prior exit.
 	_ = srv.TUNManager().Cleanup()
 
@@ -267,6 +281,20 @@ func main() {
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	gracefulExit := func(reason string) {
+		log.Info(reason)
+		bgCancel()
+		_ = procMgr.Stop()
+		_ = srv.AetherManager().Stop()
+		_ = srv.TUNManager().Cleanup()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			log.Error("graceful shutdown failed", "err", err)
+			os.Exit(1)
+		}
+	}
+
 	select {
 	case err := <-errCh:
 		if err != nil {
@@ -274,17 +302,9 @@ func main() {
 			os.Exit(1)
 		}
 	case <-sigCtx.Done():
-		log.Info("shutdown signal received")
-		bgCancel()
-		_ = srv.TUNManager().Cleanup()
-		_ = srv.AetherManager().Stop()
-		_ = procMgr.Stop()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			log.Error("graceful shutdown failed", "err", err)
-			os.Exit(1)
-		}
+		gracefulExit("shutdown signal received")
+	case <-shutdownCh:
+		gracefulExit("self-elevation restart requested")
 	}
 
 	log.Info("c2ray stopped cleanly")

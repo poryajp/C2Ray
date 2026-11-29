@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows && !darwin
 
 package tun
 
@@ -10,16 +10,20 @@ import (
 	"c2ray/internal/model"
 )
 
-func detectCapabilities() Capabilities {
+func (m *Manager) detectCapabilities() Capabilities {
 	return Capabilities{
 		Supported: false,
 		OS:        runtime.GOOS,
-		Reason:    "Container TUN mode requires Linux with CAP_NET_ADMIN and /dev/net/tun",
+		Reason:    "TUN mode is only supported on Linux, Windows, and macOS",
 	}
 }
 
+func (m *Manager) preparePlatform(_ context.Context, cfg model.TUNSettings) (PreparedInfo, error) {
+	return PreparedInfo{InterfaceName: NormalizeInterfaceName(runtime.GOOS, cfg.InterfaceName)}, nil
+}
+
 func (m *Manager) setupPlatform(_ context.Context, _ model.TUNSettings, _ []string) error {
-	return errors.New("TUN mode is only supported in Linux containers")
+	return errors.New("TUN mode is only supported on Linux, Windows, and macOS")
 }
 
 func (m *Manager) cleanupPlatform() error {

@@ -50,6 +50,8 @@
   - Automatic health monitor with configurable failure thresholds, cooldowns, and fastest-server failover, plus Xray Observatory **Load Balancers** (`leastPing`, `leastLoad`, `random`, `roundRobin`).
 - **Routing, Fragment, Mux & DNS:**
   - `Rule`, `Global`, and `Direct` modes with drag-and-drop priority ordering, one-click bypass presets, saved rule-set snapshots, interactive Route Tester, TLS Fragment, Mux, Custom DNS, Extra Multi-Port Inbounds, and live Xray JSON config preview.
+- **Native Cross-Platform TUN Mode (Linux, Windows & macOS):**
+  - System-wide TUN capture without separate `tun2socks` on **Linux** (`/dev/net/tun` + policy routing), **Windows** (`wintun.dll` with 1-click installer, WFP DNS/IPv6 leak blocking, and 1-click localhost UAC `Restart as Admin`), and **macOS** (`utun` with automatic system DNS snapshot/restore), plus optional Dual-Stack IPv6 and Aether companion bypass routing.
 - **Security & Multi-Language UI:**
   - Argon2id master password authentication, `c2r_...` Bearer API tokens, full JSON Backup & Restore, LAN-vs-Public adaptive anti-brute-force rate limiting, one-time `setup_token` protection on public first-boot setup, trusted reverse-proxy header validation (`C2RAY_TRUSTED_PROXIES`), and live WebSocket telemetry.
   - Instant UI language switching (**English**, **Persian**, **Russian**, **Simplified Chinese**) both before login and in Settings.

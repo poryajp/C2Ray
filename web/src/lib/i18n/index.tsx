@@ -42,6 +42,7 @@ const FREEFORM_VAR_KEYS = new Set([
   "endpoint",
   "file",
   "warning",
+  "error",
 ]);
 
 function anchorLtrTokensForRtl(text: string): string {

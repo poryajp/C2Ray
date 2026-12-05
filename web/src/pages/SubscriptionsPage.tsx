@@ -1,7 +1,7 @@
 import { Calendar, Edit3, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
-import { useState, type FormEvent } from "react";
-import { Modal } from "../components/Modal";
+import { useState } from "react";
+import { GroupFormModal } from "../components/GroupFormModal";
 import { useToast } from "../components/Toast";
 import * as api from "../lib/api";
 import { useI18n } from "../lib/i18n";
@@ -26,67 +26,15 @@ export function SubscriptionsPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Subscription | null>(null);
   const [refreshingID, setRefreshingID] = useState<number | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [userAgent, setUserAgent] = useState("");
-  const [filterRegex, setFilterRegex] = useState("");
-  const [excludeRegex, setExcludeRegex] = useState("");
-  const [intervalMin, setIntervalMin] = useState(0);
-  const [useProxy, setUseProxy] = useState(false);
 
   function openCreate() {
     setEditing(null);
-    setName("");
-    setUrl("");
-    setUserAgent("");
-    setFilterRegex("");
-    setExcludeRegex("");
-    setIntervalMin(0);
-    setUseProxy(false);
     setModalOpen(true);
   }
 
   function openEdit(sub: Subscription) {
     setEditing(sub);
-    setName(sub.name);
-    setUrl(sub.url);
-    setUserAgent(sub.user_agent);
-    setFilterRegex(sub.filter_regex);
-    setExcludeRegex(sub.exclude_regex);
-    setIntervalMin(sub.update_interval_min);
-    setUseProxy(sub.use_proxy);
     setModalOpen(true);
-  }
-
-  async function handleSave(e: FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const payload = {
-        name: name.trim(),
-        url: url.trim(),
-        user_agent: userAgent.trim(),
-        filter_regex: filterRegex.trim(),
-        exclude_regex: excludeRegex.trim(),
-        update_interval_min: Number(intervalMin) || 0,
-        use_proxy: useProxy,
-      };
-      if (editing) {
-        await api.updateSubscription(editing.id, payload);
-        pushToast(t("subs.toastUpdated"), "success");
-      } else {
-        await api.createSubscription(payload);
-        pushToast(t("subs.toastCreated"), "success");
-      }
-      setModalOpen(false);
-      await onReload();
-    } catch (err) {
-      pushToast((err as Error).message, "error");
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function handleRefresh(sub: Subscription) {
@@ -275,109 +223,14 @@ export function SubscriptionsPage({
         </div>
       )}
 
-      <Modal
+      <GroupFormModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? t("subs.editTitle") : t("subs.newTitle")}
-        subtitle={t("subs.modalSubtitle")}
-      >
-        <form onSubmit={handleSave} className="space-y-4">
-          <label className="block text-xs font-medium text-[var(--text-secondary)]">
-            {t("subs.groupName")}
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t("subs.groupPlaceholder")}
-              className="c2ray-input mt-1"
-            />
-          </label>
-
-          <label className="block text-xs font-medium text-[var(--text-secondary)]">
-            {t("subs.url")}
-            <input
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://example.com/sub/..."
-              className="c2ray-input mt-1"
-            />
-          </label>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              {t("subs.includeRegex")}
-              <input
-                type="text"
-                value={filterRegex}
-                onChange={(e) => setFilterRegex(e.target.value)}
-                placeholder="e.g. DE|NL|FI"
-                className="c2ray-input mt-1"
-              />
-            </label>
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              {t("subs.excludeRegex")}
-              <input
-                type="text"
-                value={excludeRegex}
-                onChange={(e) => setExcludeRegex(e.target.value)}
-                placeholder="e.g. Expire|Traffic"
-                className="c2ray-input mt-1"
-              />
-            </label>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              {t("subs.userAgent")}
-              <input
-                type="text"
-                value={userAgent}
-                onChange={(e) => setUserAgent(e.target.value)}
-                placeholder="v2rayN/7.0 c2ray/0.1"
-                className="c2ray-input mt-1"
-              />
-            </label>
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              {t("subs.autoUpdate")}
-              <input
-                type="number"
-                min={0}
-                value={intervalMin}
-                onChange={(e) => setIntervalMin(Number(e.target.value))}
-                className="c2ray-input mt-1"
-              />
-            </label>
-          </div>
-
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <input
-              type="checkbox"
-              checked={useProxy}
-              onChange={(e) => setUseProxy(e.target.checked)}
-            />
-            <span>{t("subs.fetchViaProxy")}</span>
-          </label>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)]"
-            >
-              {t("common.cancel")}
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 px-5 py-2 text-xs font-semibold text-white disabled:opacity-60"
-            >
-              {saving ? t("common.saving") : t("subs.saveBtn")}
-            </button>
-          </div>
-        </form>
-      </Modal>
+        editing={editing}
+        onSaved={async () => {
+          await onReload();
+        }}
+      />
     </div>
   );
 }

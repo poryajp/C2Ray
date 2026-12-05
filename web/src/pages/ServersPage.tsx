@@ -37,6 +37,7 @@ import {
   type FormEvent,
 } from "react";
 import { CountryFlag, FlagText } from "../components/FlagText";
+import { GroupFormModal } from "../components/GroupFormModal";
 import { Modal } from "../components/Modal";
 import { ProfileEditorModal } from "../components/ProfileEditorModal";
 import { useToast } from "../components/Toast";
@@ -95,6 +96,7 @@ export function ServersPage({
   const [importText, setImportText] = useState("");
   const [importGroup, setImportGroup] = useState<string>("default");
   const [importing, setImporting] = useState(false);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const [shareModal, setShareModal] = useState<{
@@ -222,7 +224,7 @@ export function ServersPage({
     selectedIDs,
     coreInstalled: canRunDelayOrSpeed,
     testRunning: Boolean(testJob?.running),
-    anyModalOpen: importOpen || editOpen || shareModal != null || balancerOpen || shortcutsOpen,
+    anyModalOpen: importOpen || editOpen || shareModal != null || balancerOpen || shortcutsOpen || groupModalOpen,
   };
 
   useEffect(() => {
@@ -655,40 +657,55 @@ export function ServersPage({
     <div className="flex flex-col gap-3 md:h-full md:min-h-0 md:gap-3.5">
       {/* Group tabs + Balancers + Shortcuts + quick power pill */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Server groups"
-          className="custom-scroll flex max-w-full items-center gap-1.5 overflow-x-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5"
-        >
-          {tabs.map((tab) => {
-            const active = group === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setGroup(tab.id);
-                  setSelectedIDs(new Set());
-                }}
-                className={`relative shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? "text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="group-tab-pill"
-                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-500/18 to-indigo-500/15 ring-1 ring-cyan-400/35"
-                  />
-                )}
-                <span className="relative z-10">{tab.label}</span>
-              </button>
-            );
-          })}
+        <div className="flex max-w-full items-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5">
+          <div
+            role="tablist"
+            aria-label="Server groups"
+            className="custom-scroll flex min-w-0 items-center gap-1.5 overflow-x-auto"
+          >
+            {tabs.map((tab) => {
+              const active = group === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setGroup(tab.id);
+                    setSelectedIDs(new Set());
+                  }}
+                  className={`relative shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="group-tab-pill"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-500/18 to-indigo-500/15 ring-1 ring-cyan-400/35"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div
+            aria-hidden="true"
+            className="mx-0.5 h-4 w-px shrink-0 bg-[var(--border-subtle)]"
+          />
+          <button
+            type="button"
+            onClick={() => setGroupModalOpen(true)}
+            aria-label={t("servers.addGroup")}
+            title={t("servers.addGroup")}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-cyan-500/12 hover:text-[var(--brand-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -982,7 +999,10 @@ export function ServersPage({
             </p>
             <button
               type="button"
-              onClick={() => setImportOpen(true)}
+              onClick={() => {
+                setImportGroup(group !== "all" ? group : "default");
+                setImportOpen(true);
+              }}
               className="mt-4 rounded-xl bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-[var(--brand-primary)] ring-1 ring-cyan-500/30"
             >
               {t("servers.importShareLinks")}
@@ -1730,6 +1750,17 @@ export function ServersPage({
         aetherInstalled={Boolean(aetherStatus?.installed)}
         aetherScanEvent={aetherScanEvent}
         onSaved={onReload}
+      />
+
+      {/* Quick Create Group / Subscription Modal */}
+      <GroupFormModal
+        open={groupModalOpen}
+        onClose={() => setGroupModalOpen(false)}
+        onSaved={async (created) => {
+          await onReload();
+          setGroup(String(created.id));
+          setSelectedIDs(new Set());
+        }}
       />
     </div>
   );

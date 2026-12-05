@@ -126,9 +126,14 @@ func (m *Manager) setupPlatform(ctx context.Context, cfg model.TUNSettings, serv
 	if table <= 0 {
 		table = 100
 	}
+	mark := cfg.SOFMark
+	if mark <= 0 {
+		mark = 255
+	}
 	m.mu.Lock()
 	m.active = true
 	m.routeTable = table
+	m.soMark = mark
 	m.mu.Unlock()
 	return nil
 }

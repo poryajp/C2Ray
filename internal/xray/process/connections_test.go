@@ -44,6 +44,14 @@ func TestParseAccessLogLineAndRingBounds(t *testing.T) {
 		t.Fatalf("expected apiLine2 not to be parsed as a live user connection")
 	}
 
+	bypassLine := "2026/11/25 18:15:02.123 from 127.0.0.1:54322 accepted tcp:1.2.3.4:443 [tun-bypass-in -> direct]"
+	if !IsInternalAPIAccessLine(bypassLine) {
+		t.Fatalf("expected bypassLine to be flagged as internal access line")
+	}
+	if _, ok := ParseAccessLogLine(bypassLine); ok {
+		t.Fatalf("expected bypassLine not to be parsed as a live user connection")
+	}
+
 	ring := NewConnectionRing(3)
 	for i := 0; i < 5; i++ {
 		ring.Append(ConnectionEntry{Destination: "example.com:443", Outbound: "proxy"})

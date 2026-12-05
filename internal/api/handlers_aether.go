@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -135,6 +136,8 @@ func (s *Server) handleAetherKeysRegister(w http.ResponseWriter, r *http.Request
 	}
 	if body.UseProxy && s.proc.Status().Running {
 		body.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", s.currentSocksPort(r.Context()))
+	} else if bypass := s.tunMgr.BypassInfo(); bypass.Active && bypass.SOCKSPort > 0 {
+		body.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
 	}
 	s.proc.AppendLog("aether", "info", fmt.Sprintf("registering Aether WARP identities (%s)...", body.Kind))
 
@@ -197,13 +200,19 @@ func (s *Server) handleAetherScan(w http.ResponseWriter, r *http.Request) {
 	}
 	target.Protocol = "aether"
 
-	upstreamURL := ""
+	var scanOpts aether.ScanOptions
 	if body.UseProxy && s.proc.Status().Running {
-		upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", s.currentSocksPort(r.Context()))
+		scanOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", s.currentSocksPort(r.Context()))
+	} else if bypass := s.tunMgr.BypassInfo(); bypass.Active {
+		if runtime.GOOS == "linux" && bypass.SOMark > 0 {
+			scanOpts.SOMark = bypass.SOMark
+		} else if bypass.SOCKSPort > 0 {
+			scanOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
+		}
 	}
 
 	s.proc.AppendLog("aether", "info", fmt.Sprintf("scanning Aether endpoints (%s)...", aether.NormalizeConfig(target).Protocol))
-	res, err := s.aetherScanner.Scan(r.Context(), target, upstreamURL)
+	res, err := s.aetherScanner.ScanWithOptions(r.Context(), target, scanOpts)
 	if err != nil {
 		s.proc.AppendLog("aether", "warn", "endpoint scan ended: "+err.Error())
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

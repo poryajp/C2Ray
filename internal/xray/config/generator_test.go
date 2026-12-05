@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"c2ray/internal/model"
+	"c2ray/internal/tun"
 )
 
 func TestGenerateMainConfigProtocolsAndRules(t *testing.T) {
@@ -778,5 +779,132 @@ func TestGenerateProtocolSpecificSchemasAndConstraints(t *testing.T) {
 	kcpSet := kcpStream["kcpSettings"].(map[string]any)
 	if kcpSet["cwndMultiplier"] != 2 || kcpSet["maxSendingWindow"] != 1048576 {
 		t.Fatalf("unexpected kcpSettings: %+v", kcpSet)
+	}
+}
+
+func TestMainAndTestConfigTUNBypass(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.TUN.Enabled = true
+	settings.TUN.SOFMark = 255
+	settings.DNS.DirectServers = []string{"223.5.5.5"}
+
+	prof := model.Profile{
+		ID:       501,
+		Remark:   "Node",
+		Protocol: "vless",
+		Address:  "vpn.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+	}
+
+	// 1. Main config emits tun-bypass-in -> direct when TUNBypassPort > 0
+	mainBytes, _, err := GenerateMainConfigWithWarnings(prof, settings, nil, GenerateOptions{
+		APIPort:       10085,
+		AetherPort:    1819,
+		TUNBypassPort: 1823,
+		TargetOS:      "windows",
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings: %v", err)
+	}
+	var mainDoc map[string]any
+	_ = json.Unmarshal(mainBytes, &mainDoc)
+	foundBypassIn := false
+	for _, ib := range mainDoc["inbounds"].([]any) {
+		m := ib.(map[string]any)
+		if m["tag"] == "tun-bypass-in" && int(m["port"].(float64)) == 1823 {
+			foundBypassIn = true
+		}
+	}
+	if !foundBypassIn {
+		t.Fatalf("expected tun-bypass-in inbound on port 1823 in main config")
+	}
+	foundBypassRule := false
+	for _, r := range mainDoc["routing"].(map[string]any)["rules"].([]any) {
+		m := r.(map[string]any)
+		if ins, ok := m["inboundTag"].([]any); ok && len(ins) == 1 && ins[0] == "tun-bypass-in" && m["outboundTag"] == "direct" {
+			foundBypassRule = true
+		}
+	}
+	if !foundBypassRule {
+		t.Fatalf("expected routing rule tun-bypass-in -> direct in main config")
+	}
+
+	// 2. Linux test config injects sockopt.mark and routes test-dns -> direct
+	linuxBytes, err := generateTestConfigWithOS([]model.Profile{prof}, settings, []int{21001}, tun.BypassInfo{
+		Active: true,
+		SOMark: 255,
+	}, "linux")
+	if err != nil {
+		t.Fatalf("generateTestConfigWithOS linux: %v", err)
+	}
+	var linuxDoc map[string]any
+	_ = json.Unmarshal(linuxBytes, &linuxDoc)
+	lOut0 := linuxDoc["outbounds"].([]any)[0].(map[string]any)
+	lMark := lOut0["streamSettings"].(map[string]any)["sockopt"].(map[string]any)["mark"]
+	if int(lMark.(float64)) != 255 {
+		t.Fatalf("expected linux test outbound sockopt.mark=255, got %v", lMark)
+	}
+	if linuxDoc["dns"].(map[string]any)["tag"] != "test-dns" {
+		t.Fatalf("expected test-dns block in linux test config")
+	}
+
+	// 3. Windows test config injects sockopt.interface, tun-bypass outbound, and test-dns -> tun-bypass
+	// while keeping chained loopback aether relay hops free of sockopt.interface.
+	aetherProf := model.Profile{ID: 502, Protocol: "aether", Settings: model.ProfileSettings{Aether: &model.AetherProfileConfig{}}}
+	aetherID := aetherProf.ID
+	chained := prof
+	chained.Settings.DialerProxyID = &aetherID
+	allMap := map[int64]model.Profile{prof.ID: chained, aetherProf.ID: aetherProf}
+
+	winBytes, err := generateTestConfigWithOS([]model.Profile{prof, chained}, settings, []int{21002, 21003}, tun.BypassInfo{
+		Active:            true,
+		PhysicalInterface: "Ethernet",
+		SOCKSPort:         1823,
+	}, "windows", allMap)
+	if err != nil {
+		t.Fatalf("generateTestConfigWithOS windows: %v", err)
+	}
+	var winDoc map[string]any
+	_ = json.Unmarshal(winBytes, &winDoc)
+	wOuts := winDoc["outbounds"].([]any)
+	wOut0 := wOuts[0].(map[string]any)
+	wIface := wOut0["streamSettings"].(map[string]any)["sockopt"].(map[string]any)["interface"]
+	if wIface != "Ethernet" {
+		t.Fatalf("expected windows test outbound sockopt.interface=Ethernet, got %v", wIface)
+	}
+	foundTunBypassOut := false
+	for _, ob := range wOuts {
+		m := ob.(map[string]any)
+		if m["tag"] == "tun-bypass" && m["protocol"] == "socks" {
+			foundTunBypassOut = true
+		}
+		if m["tag"] == "dialer-502" {
+			if _, hasStream := m["streamSettings"]; hasStream {
+				t.Fatalf("aether loopback relay hop dialer-502 must not carry streamSettings")
+			}
+		}
+	}
+	if !foundTunBypassOut {
+		t.Fatalf("expected tun-bypass socks outbound in windows test config")
+	}
+	winDNSRule := winDoc["routing"].(map[string]any)["rules"].([]any)[0].(map[string]any)
+	if winDNSRule["outboundTag"] != "tun-bypass" {
+		t.Fatalf("expected windows test-dns rule -> tun-bypass, got %+v", winDNSRule)
+	}
+
+	// 4. Windows fallback when PhysicalInterface is empty uses dialerProxy = tun-bypass
+	winFallbackBytes, err := generateTestConfigWithOS([]model.Profile{prof}, settings, []int{21004}, tun.BypassInfo{
+		Active:    true,
+		SOCKSPort: 1823,
+	}, "windows")
+	if err != nil {
+		t.Fatalf("generateTestConfigWithOS windows fallback: %v", err)
+	}
+	var winFallbackDoc map[string]any
+	_ = json.Unmarshal(winFallbackBytes, &winFallbackDoc)
+	fbDialer := winFallbackDoc["outbounds"].([]any)[0].(map[string]any)["streamSettings"].(map[string]any)["sockopt"].(map[string]any)["dialerProxy"]
+	if fbDialer != "tun-bypass" {
+		t.Fatalf("expected fallback dialerProxy=tun-bypass, got %v", fbDialer)
 	}
 }

@@ -106,13 +106,19 @@ func (s *Server) handleConfigPreview(w http.ResponseWriter, r *http.Request) {
 	if aetherPort <= 0 {
 		aetherPort = aether.DefaultListenPort
 	}
+	extraInbounds := s.loadExtraInbounds(r.Context())
+	var tunBypassPort int
+	if appSettings.TUN.Enabled {
+		tunBypassPort = selectTUNBypassPort(appSettings, s.proc.APIPort(), extraInbounds)
+	}
 	opts := config.GenerateOptions{
 		APIPort:            s.proc.APIPort(),
 		AetherPort:         aetherPort,
 		AetherUpstreamPort: aetherPort + 3,
+		TUNBypassPort:      tunBypassPort,
 		AssetsDir:          s.cfg.AssetsDir(),
 		AllProfiles:        s.loadProfileMap(r.Context()),
-		ExtraInbounds:      s.loadExtraInbounds(r.Context()),
+		ExtraInbounds:      extraInbounds,
 	}
 
 	var targetProfile model.Profile

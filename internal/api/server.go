@@ -100,6 +100,7 @@ func NewServer(
 	runner.ConfigureAether(aetherMgr.BinPath, cfg.AetherDir(), aetherMgr.ActiveSession)
 	tunMgr := tun.NewManager()
 	tunMgr.Configure(cfg.BinDir(), cfg.TmpDir(), func() string { return procMgr.Status().Version })
+	runner.ConfigureTUNBypass(tunMgr.BypassInfo)
 	srv := &Server{
 		store:          st,
 		settings:       store.NewSettingsRepo(st),

@@ -115,8 +115,19 @@ func (s *Scanner) Cancel() bool {
 	return true
 }
 
+// ScanOptions controls how an Aether endpoint scan routes its outbound probes.
+type ScanOptions struct {
+	UpstreamURL string
+	SOMark      int
+}
+
 // Scan runs Aether with ScanOnly=true until a valid working endpoint (matching exit_loc if set) is found.
 func (s *Scanner) Scan(ctx context.Context, p model.Profile, upstreamURL string) (*ScanResult, error) {
+	return s.ScanWithOptions(ctx, p, ScanOptions{UpstreamURL: upstreamURL})
+}
+
+// ScanWithOptions runs Aether with ScanOnly=true using optional upstream proxy or Linux SO_MARK bypass.
+func (s *Scanner) ScanWithOptions(ctx context.Context, p model.Profile, opts ScanOptions) (*ScanResult, error) {
 	binPath := s.binPathFn()
 	if abs, err := filepath.Abs(binPath); err == nil {
 		binPath = abs
@@ -159,7 +170,8 @@ func (s *Scanner) Scan(ctx context.Context, p model.Profile, upstreamURL string)
 	args, err := BuildArgs(p, RunOptions{
 		ListenPort:  port,
 		ConfigPath:  filepath.Join(aetherDir, BaseConfigFile),
-		UpstreamURL: upstreamURL,
+		UpstreamURL: opts.UpstreamURL,
+		SOMark:      opts.SOMark,
 		LogLevel:    "info",
 		ScanOnly:    true,
 	})

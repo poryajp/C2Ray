@@ -252,14 +252,20 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 		aetherPort = aether.DefaultListenPort
 	}
 	upstreamPort := aetherPort + 3
+	extraInbounds := s.loadExtraInbounds(ctx)
+	var tunBypassPort int
+	if tunEnabled {
+		tunBypassPort = selectTUNBypassPort(appSettings, s.proc.APIPort(), extraInbounds)
+	}
 
 	opts := config.GenerateOptions{
 		APIPort:            s.proc.APIPort(),
 		AetherPort:         aetherPort,
 		AetherUpstreamPort: upstreamPort,
+		TUNBypassPort:      tunBypassPort,
 		AssetsDir:          s.cfg.AssetsDir(),
 		AllProfiles:        s.loadProfileMap(ctx),
-		ExtraInbounds:      s.loadExtraInbounds(ctx),
+		ExtraInbounds:      extraInbounds,
 	}
 
 	s.mu.Lock()
@@ -363,7 +369,41 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 		_ = s.tunMgr.Cleanup()
 		return nil
 	}
-	return s.applyTUNForSettings(ctx, appSettings.TUN, tunBypassIPs)
+	if err := s.applyTUNForSettings(ctx, appSettings.TUN, tunBypassIPs); err != nil {
+		return err
+	}
+	s.tunMgr.SetBypassPort(tunBypassPort)
+	return nil
+}
+
+func selectTUNBypassPort(appSettings model.AppSettings, apiPort int, extraInbounds []model.ExtraInbound) int {
+	aetherPort := appSettings.Core.AetherListenPort
+	if aetherPort <= 0 {
+		aetherPort = aether.DefaultListenPort
+	}
+	used := map[int]bool{
+		appSettings.Inbounds.SocksPort: true,
+		appSettings.Inbounds.HTTPPort:  true,
+		aetherPort:                     true,
+		aetherPort + 3:                 true,
+		apiPort:                        true,
+	}
+	for _, ex := range extraInbounds {
+		if ex.Enabled && ex.Port > 0 {
+			used[ex.Port] = true
+		}
+	}
+	for cand := aetherPort + 4; cand < 65535; cand++ {
+		if !used[cand] {
+			return cand
+		}
+	}
+	for cand := 18000; cand < 65535; cand++ {
+		if !used[cand] {
+			return cand
+		}
+	}
+	return 0
 }
 
 var _ = errors.Is

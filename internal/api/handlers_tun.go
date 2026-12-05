@@ -288,7 +288,9 @@ func (s *Server) reapplyTUNAfterAutoRestart() {
 	if runtime.GOOS != "linux" && aetherProf != nil && upstreamProf == nil {
 		bypassIPs = append(bypassIPs, tun.AetherBypassCIDRs()...)
 	}
-	_ = s.applyTUNForSettings(ctx, appSettings.TUN, bypassIPs)
+	if err := s.applyTUNForSettings(ctx, appSettings.TUN, bypassIPs); err == nil {
+		s.tunMgr.SetBypassPort(selectTUNBypassPort(appSettings, s.proc.APIPort(), s.loadExtraInbounds(ctx)))
+	}
 }
 
 func (s *Server) resolveTUNBypassIPs(ctx context.Context, target model.Profile, opts config.GenerateOptions, aetherProf *model.Profile) []string {

@@ -157,7 +157,21 @@ func (m *Manager) preparePlatform(ctx context.Context, cfg model.TUNSettings) (P
 		PhysicalInterface: ifName,
 		NetworkService:    svc,
 	}
+	if ifName != "" {
+		if ifc, err := net.InterfaceByName(ifName); err == nil && ifc != nil {
+			info.PhysicalIfIndex = uint32(ifc.Index)
+		}
+	}
 	m.mu.Lock()
+	if (info.PhysicalInterface == "" || isLikelyTUNInterface(info.PhysicalInterface, info.InterfaceName)) &&
+		(m.lastPhysical.PhysicalInterface != "" || m.lastPhysical.PhysicalIfIndex > 0) {
+		info.PhysicalGateway = m.lastPhysical.PhysicalGateway
+		info.PhysicalInterface = m.lastPhysical.PhysicalInterface
+		info.PhysicalIfIndex = m.lastPhysical.PhysicalIfIndex
+		info.NetworkService = m.lastPhysical.NetworkService
+	} else if info.PhysicalInterface != "" && !isLikelyTUNInterface(info.PhysicalInterface, info.InterfaceName) {
+		m.lastPhysical = info
+	}
 	m.prepared = info
 	m.mu.Unlock()
 	return info, nil

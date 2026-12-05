@@ -78,24 +78,24 @@ func (cr *ConnectionRing) Clear() {
 // 2026/11/25 17:15:01.123 from tcp:127.0.0.1:51234 accepted udp:8.8.8.8:53 [tun-in >> direct]
 var xrayAccessRe = regexp.MustCompile(`from\s+(\S+)\s+accepted\s+(tcp|udp):(\S+)\s+\[([^\s\]]+)\s*(?:->|>>)\s*([^\s\]]+)\]`)
 
-// IsInternalAPIAccessLine reports whether line is an Xray accepted-connection log for internal gRPC/stats polling (api-in / api).
+// IsInternalAPIAccessLine reports whether line is an Xray accepted-connection log for internal plumbing (api-in / api / tun-bypass-in).
 func IsInternalAPIAccessLine(line string) bool {
 	m := xrayAccessRe.FindStringSubmatch(line)
 	if len(m) != 6 {
 		return false
 	}
-	return strings.EqualFold(m[4], "api-in") || strings.EqualFold(m[5], "api")
+	return strings.EqualFold(m[4], "api-in") || strings.EqualFold(m[4], "tun-bypass-in") || strings.EqualFold(m[5], "api")
 }
 
 // ParseAccessLogLine extracts a ConnectionEntry if line is an Xray accepted-connection access log.
-// Internal stats polling connections (api-in / api) are ignored.
+// Internal stats polling and TUN bypass bridge connections are ignored.
 func ParseAccessLogLine(line string) (ConnectionEntry, bool) {
 	m := xrayAccessRe.FindStringSubmatch(line)
 	if len(m) != 6 {
 		return ConnectionEntry{}, false
 	}
 	inbound, outbound := m[4], m[5]
-	if strings.EqualFold(inbound, "api-in") || strings.EqualFold(outbound, "api") {
+	if strings.EqualFold(inbound, "api-in") || strings.EqualFold(inbound, "tun-bypass-in") || strings.EqualFold(outbound, "api") {
 		return ConnectionEntry{}, false
 	}
 	src := strings.TrimPrefix(strings.TrimPrefix(m[1], "tcp:"), "udp:")

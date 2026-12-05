@@ -18,6 +18,7 @@ type GenerateOptions struct {
 	APIPort              int
 	AetherPort           int
 	AetherUpstreamPort   int
+	TUNBypassPort        int
 	AssetsDir            string
 	TestOnly             bool
 	TargetOS             string
@@ -26,6 +27,12 @@ type GenerateOptions struct {
 	BalancerMembers      []model.Profile
 	AllProfiles          map[int64]model.Profile
 	ExtraInbounds        []model.ExtraInbound
+}
+
+type outboundBypass struct {
+	soMark      int
+	iface       string
+	dialerProxy string
 }
 
 // FindActiveAetherProfile scans the active profile (or balancer members, relay hops, and enabled pinned inbounds)
@@ -101,7 +108,7 @@ func BuildOutboundChain(
 	baseTag string,
 	allProfiles map[int64]model.Profile,
 ) ([]map[string]any, error) {
-	return buildOutboundChainWithOS(p, settings, baseTag, allProfiles, runtime.GOOS)
+	return buildOutboundChainWithBypass(p, settings, baseTag, allProfiles, runtime.GOOS, outboundBypass{})
 }
 
 func buildOutboundChainWithOS(
@@ -110,6 +117,17 @@ func buildOutboundChainWithOS(
 	baseTag string,
 	allProfiles map[int64]model.Profile,
 	targetOS string,
+) ([]map[string]any, error) {
+	return buildOutboundChainWithBypass(p, settings, baseTag, allProfiles, targetOS, outboundBypass{})
+}
+
+func buildOutboundChainWithBypass(
+	p model.Profile,
+	settings model.AppSettings,
+	baseTag string,
+	allProfiles map[int64]model.Profile,
+	targetOS string,
+	bypass outboundBypass,
 ) ([]map[string]any, error) {
 	if baseTag == "" {
 		baseTag = "proxy"
@@ -155,12 +173,15 @@ func buildOutboundChainWithOS(
 	for idx, h := range hops {
 		isOuterHop := idx == len(hops)-1
 		hopSettings := settings
-		if !isOuterHop {
+		hopBypass := outboundBypass{}
+		if isOuterHop {
+			hopBypass = bypass
+		} else {
 			// Inner hops dial through the next relay proxy instead of Fragment/TUN directly.
 			hopSettings.Fragment.Enabled = false
 			hopSettings.TUN.Enabled = false
 		}
-		ob, err := buildOutboundWithOS(h.profile, hopSettings, h.tag, targetOS)
+		ob, err := buildOutboundWithBypass(h.profile, hopSettings, h.tag, targetOS, hopBypass)
 		if err != nil {
 			return nil, err
 		}
@@ -185,10 +206,10 @@ func buildOutboundChainWithOS(
 
 // BuildOutbound constructs an Xray outbound JSON object for a given profile.
 func BuildOutbound(p model.Profile, settings model.AppSettings, tag string) (map[string]any, error) {
-	return buildOutboundWithOS(p, settings, tag, runtime.GOOS)
+	return buildOutboundWithBypass(p, settings, tag, runtime.GOOS, outboundBypass{})
 }
 
-func buildOutboundWithOS(p model.Profile, settings model.AppSettings, tag, targetOS string) (map[string]any, error) {
+func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, targetOS string, bypass outboundBypass) (map[string]any, error) {
 	if tag == "" {
 		tag = "proxy"
 	}
@@ -309,7 +330,7 @@ func buildOutboundWithOS(p model.Profile, settings model.AppSettings, tag, targe
 			},
 		}
 		applyOutboundRootOpts(socksOut, p.Settings.SendThrough, p.Settings.TargetStrategy)
-		socksStream, err := buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS)
+		socksStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS, bypass)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +405,7 @@ func buildOutboundWithOS(p model.Profile, settings model.AppSettings, tag, targe
 			targetStrategy = strings.TrimSpace(p.Settings.WGDomainStrategy)
 		}
 		applyOutboundRootOpts(wgOut, p.Settings.SendThrough, targetStrategy)
-		wgStream, err := buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS)
+		wgStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS, bypass)
 		if err != nil {
 			return nil, err
 		}
@@ -432,7 +453,7 @@ func buildOutboundWithOS(p model.Profile, settings model.AppSettings, tag, targe
 
 	applyOutboundRootOpts(out, p.Settings.SendThrough, p.Settings.TargetStrategy)
 
-	stream, err := buildStreamSettings(p, settings, targetOS)
+	stream, err := buildStreamSettingsWithBypass(p, settings, targetOS, bypass)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +488,7 @@ func applyOutboundRootOpts(out map[string]any, sendThrough, targetStrategy strin
 	}
 }
 
-func buildMinimalStreamSettings(finalMaskJSON, sockoptJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string) (map[string]any, error) {
+func buildMinimalStreamSettingsWithBypass(finalMaskJSON, sockoptJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
 	stream := map[string]any{}
 	if strings.TrimSpace(finalMaskJSON) != "" {
 		var fm any
@@ -476,7 +497,7 @@ func buildMinimalStreamSettings(finalMaskJSON, sockoptJSON string, fragmentEnabl
 		}
 		stream["finalmask"] = fm
 	}
-	sockopt, err := buildSockopt(sockoptJSON, fragmentEnabled, tunCfg, targetOS)
+	sockopt, err := buildSockoptWithBypass(sockoptJSON, fragmentEnabled, tunCfg, targetOS, bypass)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +522,7 @@ func shouldSkipMux(p model.Profile) bool {
 	return netName == "xhttp" || netName == "splithttp"
 }
 
-func buildSockopt(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string) (map[string]any, error) {
+func buildSockoptWithBypass(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
 	sockopt := map[string]any{}
 	if strings.TrimSpace(rawJSON) != "" {
 		if err := json.Unmarshal([]byte(rawJSON), &sockopt); err != nil {
@@ -513,13 +534,29 @@ func buildSockopt(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings
 			sockopt["dialerProxy"] = "fragment"
 		}
 	}
-	if tunCfg.Enabled && tunCfg.SOFMark > 0 && strings.EqualFold(targetOS, "linux") {
-		sockopt["mark"] = tunCfg.SOFMark
+	if strings.EqualFold(targetOS, "linux") {
+		mark := bypass.soMark
+		if mark <= 0 && tunCfg.Enabled && tunCfg.SOFMark > 0 {
+			mark = tunCfg.SOFMark
+		}
+		if mark > 0 {
+			sockopt["mark"] = mark
+		}
+	} else {
+		if bypass.iface != "" {
+			if _, exists := sockopt["interface"]; !exists {
+				sockopt["interface"] = bypass.iface
+			}
+		} else if bypass.dialerProxy != "" {
+			if _, exists := sockopt["dialerProxy"]; !exists {
+				sockopt["dialerProxy"] = bypass.dialerProxy
+			}
+		}
 	}
 	return sockopt, nil
 }
 
-func buildStreamSettings(p model.Profile, settings model.AppSettings, targetOS string) (map[string]any, error) {
+func buildStreamSettingsWithBypass(p model.Profile, settings model.AppSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
 	proto := strings.ToLower(strings.TrimSpace(p.Protocol))
 	network := strings.ToLower(strings.TrimSpace(p.Settings.Network))
 	if network == "" {
@@ -553,7 +590,7 @@ func buildStreamSettings(p model.Profile, settings model.AppSettings, targetOS s
 
 	// For plain HTTP proxy without TLS, omit redundant tcp/none boilerplate unless sockopt/finalmask exist.
 	if proto == "http" && tlsMode == "none" {
-		return buildMinimalStreamSettings(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS)
+		return buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS, bypass)
 	}
 
 	stream := map[string]any{
@@ -795,7 +832,7 @@ func buildStreamSettings(p model.Profile, settings model.AppSettings, targetOS s
 		}
 	}
 
-	sockopt, err := buildSockopt(p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS)
+	sockopt, err := buildSockoptWithBypass(p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS, bypass)
 	if err != nil {
 		return nil, err
 	}
@@ -964,6 +1001,19 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 
 	if settings.TUN.Enabled {
 		inbounds = append(inbounds, buildTUNInbound(settings, opts, targetOS, sniffing))
+		if opts.TUNBypassPort > 0 {
+			inbounds = append(inbounds, map[string]any{
+				"tag":      "tun-bypass-in",
+				"listen":   "127.0.0.1",
+				"port":     opts.TUNBypassPort,
+				"protocol": "socks",
+				"settings": map[string]any{
+					"auth": "noauth",
+					"udp":  true,
+					"ip":   "127.0.0.1",
+				},
+			})
+		}
 	}
 
 	// Extra user-configured inbounds (SOCKS5, HTTP, Dokodemo-door TProxy/Redirect) + optional port-to-node pinning.
@@ -1202,6 +1252,13 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 			"outboundTag": "api",
 		},
 	}
+	if settings.TUN.Enabled && opts.TUNBypassPort > 0 {
+		routingRules = append(routingRules, map[string]any{
+			"type":        "field",
+			"inboundTag":  []string{"tun-bypass-in"},
+			"outboundTag": "direct",
+		})
+	}
 	if aetherUpstreamRule != nil {
 		routingRules = append(routingRules, aetherUpstreamRule)
 	}
@@ -1380,6 +1437,29 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 
 // GenerateTestConfig builds a temporary Xray config mapping each local SOCKS port 1:1 to its profile outbound.
 func GenerateTestConfig(profiles []model.Profile, settings model.AppSettings, ports []int, allProfiles ...map[int64]model.Profile) ([]byte, error) {
+	return GenerateTestConfigWithBypass(profiles, settings, ports, tun.BypassInfo{}, allProfiles...)
+}
+
+// GenerateTestConfigWithBypass builds a temporary Xray test config that routes all test traffic
+// and DNS resolution around an active TUN interface (SO_MARK on Linux, physical interface + tun-bypass on Windows/macOS).
+func GenerateTestConfigWithBypass(
+	profiles []model.Profile,
+	settings model.AppSettings,
+	ports []int,
+	bypass tun.BypassInfo,
+	allProfiles ...map[int64]model.Profile,
+) ([]byte, error) {
+	return generateTestConfigWithOS(profiles, settings, ports, bypass, runtime.GOOS, allProfiles...)
+}
+
+func generateTestConfigWithOS(
+	profiles []model.Profile,
+	settings model.AppSettings,
+	ports []int,
+	bypass tun.BypassInfo,
+	targetOS string,
+	allProfiles ...map[int64]model.Profile,
+) ([]byte, error) {
 	if len(profiles) == 0 || len(profiles) != len(ports) {
 		return nil, fmt.Errorf("profiles (%d) and ports (%d) must be non-empty and equal length", len(profiles), len(ports))
 	}
@@ -1390,19 +1470,51 @@ func GenerateTestConfig(profiles []model.Profile, settings model.AppSettings, po
 	}
 
 	inbounds := make([]any, 0, len(profiles))
-	outbounds := make([]any, 0, len(profiles)+1)
+	outbounds := make([]any, 0, len(profiles)+2)
 	emittedTags := map[string]bool{}
-	rules := make([]any, 0, len(profiles))
+	rules := make([]any, 0, len(profiles)+1)
 
 	// Disable fragment during isolated test config generation unless explicitly handled
 	testSettings := settings
 	testSettings.Fragment.Enabled = false
+	testSettings.TUN.Enabled = false
+
+	targetOS = strings.ToLower(strings.TrimSpace(targetOS))
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
+
+	var obBypass outboundBypass
+	useSOCKSBypass := false
+	if bypass.Active {
+		if targetOS == "linux" {
+			mark := bypass.SOMark
+			if mark <= 0 {
+				mark = settings.TUN.SOFMark
+			}
+			if mark <= 0 {
+				mark = 255
+			}
+			testSettings.TUN.Enabled = true
+			testSettings.TUN.SOFMark = mark
+			obBypass.soMark = mark
+		} else {
+			if bypass.PhysicalInterface != "" {
+				obBypass.iface = bypass.PhysicalInterface
+			} else if bypass.SOCKSPort > 0 {
+				obBypass.dialerProxy = "tun-bypass"
+			}
+			if bypass.SOCKSPort > 0 {
+				useSOCKSBypass = true
+			}
+		}
+	}
 
 	for i, p := range profiles {
 		inTag := fmt.Sprintf("in-%d", i)
 		outTag := fmt.Sprintf("out-%d", i)
 
-		chain, err := BuildOutboundChain(p, testSettings, outTag, profMap)
+		chain, err := buildOutboundChainWithBypass(p, testSettings, outTag, profMap, targetOS, obBypass)
 		if err != nil {
 			return nil, err
 		}
@@ -1433,7 +1545,33 @@ func GenerateTestConfig(profiles []model.Profile, settings model.AppSettings, po
 			"outboundTag": outTag,
 		})
 	}
-	outbounds = append(outbounds, map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{}})
+
+	if useSOCKSBypass {
+		outbounds = append(outbounds, map[string]any{
+			"tag":      "tun-bypass",
+			"protocol": "socks",
+			"settings": map[string]any{
+				"servers": []any{
+					map[string]any{
+						"address": "127.0.0.1",
+						"port":    bypass.SOCKSPort,
+					},
+				},
+			},
+		})
+	}
+
+	directOut := map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{}}
+	if obBypass.soMark > 0 && targetOS == "linux" {
+		directOut["streamSettings"] = map[string]any{
+			"sockopt": map[string]any{"mark": obBypass.soMark},
+		}
+	} else if obBypass.iface != "" && targetOS != "linux" {
+		directOut["streamSettings"] = map[string]any{
+			"sockopt": map[string]any{"interface": obBypass.iface},
+		}
+	}
+	outbounds = append(outbounds, directOut)
 
 	doc := map[string]any{
 		"log":       map[string]any{"loglevel": "none"},
@@ -1444,7 +1582,55 @@ func GenerateTestConfig(profiles []model.Profile, settings model.AppSettings, po
 			"rules":          rules,
 		},
 	}
+
+	if bypass.Active {
+		dnsOutTag := "direct"
+		if useSOCKSBypass {
+			dnsOutTag = "tun-bypass"
+		}
+		rules = append([]any{map[string]any{
+			"type":        "field",
+			"inboundTag":  []string{"test-dns"},
+			"outboundTag": dnsOutTag,
+		}}, rules...)
+		doc["routing"] = map[string]any{
+			"domainStrategy": "AsIs",
+			"rules":          rules,
+		}
+		doc["dns"] = map[string]any{
+			"tag":           "test-dns",
+			"queryStrategy": "UseIP",
+			"servers":       collectTestDNSServers(settings.DNS.DirectServers, targetOS, useSOCKSBypass),
+		}
+	}
+
 	return json.Marshal(doc)
+}
+
+func collectTestDNSServers(directServers []string, targetOS string, useSOCKSBypass bool) []any {
+	var servers []any
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		servers = append(servers, s)
+	}
+	for _, entry := range directServers {
+		s := strings.TrimSpace(entry)
+		if ip := net.ParseIP(strings.Trim(s, "[]")); ip != nil {
+			add(ip.String())
+		}
+	}
+	if targetOS != "linux" && !useSOCKSBypass {
+		add("https://1.1.1.1/dns-query")
+		add("https://8.8.8.8/dns-query")
+	}
+	add("8.8.8.8")
+	add("1.1.1.1")
+	return servers
 }
 
 func buildDNSConfig(dnsCfg model.DNSSettings, geoReady bool) map[string]any {

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"c2ray/internal/aether"
 	"c2ray/internal/model"
 	"c2ray/internal/store"
+	"c2ray/internal/tun"
 	xraycfg "c2ray/internal/xray/config"
 )
 
@@ -77,6 +79,7 @@ type Runner struct {
 	aetherBinFn    func() string
 	aetherDir      string
 	aetherActiveFn func() (int64, int, bool)
+	tunBypassFn    func() tun.BypassInfo
 
 	cancel  context.CancelFunc
 	running bool
@@ -93,6 +96,36 @@ func (r *Runner) ConfigureAether(binPathFn func() string, aetherDir string, acti
 	r.aetherDir = aetherDir
 	r.aetherActiveFn = activeSessionFn
 	r.mu.Unlock()
+}
+
+// ConfigureTUNBypass wires a callback returning active TUN bypass parameters for out-of-band tests.
+func (r *Runner) ConfigureTUNBypass(fn func() tun.BypassInfo) {
+	r.mu.Lock()
+	r.tunBypassFn = fn
+	r.mu.Unlock()
+}
+
+func (r *Runner) currentTUNBypass() tun.BypassInfo {
+	r.mu.Lock()
+	fn := r.tunBypassFn
+	r.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return tun.BypassInfo{}
+}
+
+func aetherBypassRunOpts(bypass tun.BypassInfo) (upstreamURL string, soMark int) {
+	if !bypass.Active {
+		return "", 0
+	}
+	if runtime.GOOS == "linux" {
+		return "", bypass.SOMark
+	}
+	if bypass.SOCKSPort > 0 {
+		return fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort), 0
+	}
+	return "", 0
 }
 
 // NewRunner creates a batch test runner.
@@ -326,6 +359,7 @@ func (r *Runner) runTCPingBatch(ctx context.Context, jobID string, profiles []mo
 			}
 
 			tr := model.TestResult{ProfileID: p.ID, TestedAt: time.Now().UTC()}
+			bypass := r.currentTUNBypass()
 			if strings.EqualFold(p.Protocol, "aether") {
 				addr, errMsg := resolveAetherTCPingTarget(p)
 				if errMsg != "" {
@@ -334,8 +368,7 @@ func (r *Runner) runTCPingBatch(ctx context.Context, jobID string, profiles []mo
 					tr.TCPingError = errMsg
 					tr.Error = errMsg
 				} else {
-					start := time.Now()
-					conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
+					conn, rtt, err := tun.DialBypassTCP(ctx, addr, timeout, bypass, settings.DNS.DirectServers)
 					if err != nil {
 						fail := -1
 						tr.TCPingMS = &fail
@@ -343,7 +376,7 @@ func (r *Runner) runTCPingBatch(ctx context.Context, jobID string, profiles []mo
 						tr.Error = tr.TCPingError
 					} else {
 						_ = conn.Close()
-						ms := maxInt(int(time.Since(start).Milliseconds()), 1)
+						ms := maxInt(int(rtt.Milliseconds()), 1)
 						tr.TCPingMS = &ms
 					}
 				}
@@ -354,8 +387,7 @@ func (r *Runner) runTCPingBatch(ctx context.Context, jobID string, profiles []mo
 				tr.Error = tr.TCPingError
 			} else {
 				addr := net.JoinHostPort(p.Address, strconv.Itoa(p.Port))
-				start := time.Now()
-				conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
+				conn, rtt, err := tun.DialBypassTCP(ctx, addr, timeout, bypass, settings.DNS.DirectServers)
 				if err != nil {
 					fail := -1
 					tr.TCPingMS = &fail
@@ -363,7 +395,7 @@ func (r *Runner) runTCPingBatch(ctx context.Context, jobID string, profiles []mo
 					tr.Error = tr.TCPingError
 				} else {
 					_ = conn.Close()
-					ms := maxInt(int(time.Since(start).Milliseconds()), 1)
+					ms := maxInt(int(rtt.Milliseconds()), 1)
 					tr.TCPingMS = &ms
 				}
 			}
@@ -441,7 +473,7 @@ func (r *Runner) runXrayChunk(ctx context.Context, jobID string, mode TestMode, 
 			return
 		}
 
-		cfgBytes, err := xraycfg.GenerateTestConfig(testable, settings, ports, allProfiles)
+		cfgBytes, err := xraycfg.GenerateTestConfigWithBypass(testable, settings, ports, r.currentTUNBypass(), allProfiles)
 		if err != nil {
 			for _, p := range testable {
 				r.saveAndEmit(jobID, mode, total, failedResult(p.ID, mode, err.Error()))
@@ -664,16 +696,20 @@ func (r *Runner) testXrayOverAetherProfile(
 		}
 	}()
 
+	bypass := r.currentTUNBypass()
 	if aPort == 0 {
 		ports, err := allocateFreePorts(1)
 		if err != nil {
 			return failedResult(p.ID, mode, err.Error())
 		}
 		aPort = ports[0]
+		aUpstream, aMark := aetherBypassRunOpts(bypass)
 		args, err := aether.BuildArgs(*aetherHop, aether.RunOptions{
-			ListenPort: aPort,
-			ConfigPath: filepath.Join(aetherDir, aether.BaseConfigFile),
-			LogLevel:   "warn",
+			ListenPort:  aPort,
+			ConfigPath:  filepath.Join(aetherDir, aether.BaseConfigFile),
+			UpstreamURL: aUpstream,
+			SOMark:      aMark,
+			LogLevel:    "warn",
 		})
 		if err != nil {
 			return failedResult(p.ID, mode, shortErr(err))
@@ -703,7 +739,7 @@ func (r *Runner) testXrayOverAetherProfile(
 	}
 	testSettings := settings
 	testSettings.Core.AetherListenPort = aPort
-	cfgBytes, err := xraycfg.GenerateTestConfig([]model.Profile{p}, testSettings, xPorts, allProfiles)
+	cfgBytes, err := xraycfg.GenerateTestConfigWithBypass([]model.Profile{p}, testSettings, xPorts, bypass, allProfiles)
 	if err != nil {
 		return failedResult(p.ID, mode, err.Error())
 	}
@@ -838,12 +874,13 @@ func (r *Runner) testSingleAetherProfile(
 	}
 	defer cleanupUpstream()
 
+	bypass := r.currentTUNBypass()
 	if p.Settings.DialerProxyID != nil && *p.Settings.DialerProxyID > 0 {
 		upProf, ok := allProfiles[*p.Settings.DialerProxyID]
 		if ok && !upProf.IsCustom && !strings.EqualFold(upProf.Protocol, "aether") && r.binPathFn != nil {
 			if _, err := os.Stat(r.binPathFn()); err == nil {
 				if upPorts, err := allocateFreePorts(1); err == nil {
-					if upBytes, err := xraycfg.GenerateTestConfig([]model.Profile{upProf}, settings, upPorts, allProfiles); err == nil {
+					if upBytes, err := xraycfg.GenerateTestConfigWithBypass([]model.Profile{upProf}, settings, upPorts, bypass, allProfiles); err == nil {
 						_ = os.MkdirAll(r.tmpDir, 0o755)
 						upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("aether-up-test-%d.json", time.Now().UnixNano()))
 						if err := os.WriteFile(upCfgPath, upBytes, 0o600); err == nil {
@@ -868,10 +905,15 @@ func (r *Runner) testSingleAetherProfile(
 	}
 	socksPort := ports[0]
 
+	var soMark int
+	if upstreamURL == "" {
+		upstreamURL, soMark = aetherBypassRunOpts(bypass)
+	}
 	args, err := aether.BuildArgs(p, aether.RunOptions{
 		ListenPort:  socksPort,
 		ConfigPath:  filepath.Join(aetherDir, aether.BaseConfigFile),
 		UpstreamURL: upstreamURL,
+		SOMark:      soMark,
 		LogLevel:    "warn",
 	})
 	if err != nil {

@@ -45,6 +45,16 @@ type PreparedInfo struct {
 	NetworkService    string
 }
 
+// BypassInfo describes how out-of-band diagnostics (tests, Aether scans) bypass an active TUN.
+type BypassInfo struct {
+	Active            bool
+	SOMark            int
+	PhysicalInterface string
+	PhysicalIfIndex   uint32
+	PhysicalGateway   string
+	SOCKSPort         int
+}
+
 // WintunInstallOptions controls how wintun.dll is downloaded and verified on Windows.
 type WintunInstallOptions struct {
 	BinDir     string
@@ -86,11 +96,30 @@ func AetherBypassCIDRs() []string {
 		"162.159.192.0/24",
 		"162.159.193.0/24",
 		"162.159.195.0/24",
+		"162.159.196.0/24",
+		"162.159.197.0/24",
+		"162.159.198.0/24",
+		"162.159.199.0/24",
+		"162.159.204.0/24",
 		"188.114.96.0/24",
 		"188.114.97.0/24",
 		"188.114.98.0/24",
 		"188.114.99.0/24",
 	}
+}
+
+func isLikelyTUNInterface(name, tunName string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	if tun := strings.ToLower(strings.TrimSpace(tunName)); tun != "" && n == tun {
+		return true
+	}
+	return strings.Contains(n, "wintun") ||
+		strings.Contains(n, "c2ray") ||
+		strings.HasPrefix(n, "utun") ||
+		strings.HasPrefix(n, "tun")
 }
 
 // NormalizeInterfaceName returns a valid TUN interface name for targetOS.
@@ -234,10 +263,13 @@ type Manager struct {
 	mu              sync.Mutex
 	active          bool
 	routeTable      int
+	soMark          int
+	bypassPort      int
 	binDir          string
 	tmpDir          string
 	xrayVersionFn   func() string
 	prepared        PreparedInfo
+	lastPhysical    PreparedInfo
 	lastState       *persistedState
 	capsOverride    func() Capabilities
 	setupOverride   func(context.Context, model.TUNSettings, []string) error
@@ -354,6 +386,49 @@ func (m *Manager) Active() bool {
 	return m.active
 }
 
+// SetBypassPort records the loopback SOCKS5 port (tun-bypass-in) bound to main Xray's direct outbound.
+func (m *Manager) SetBypassPort(port int) {
+	m.mu.Lock()
+	if port > 0 {
+		m.bypassPort = port
+	} else {
+		m.bypassPort = 0
+	}
+	m.mu.Unlock()
+}
+
+// Prepared returns a snapshot of the most recent pre-TUN host networking info.
+func (m *Manager) Prepared() PreparedInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.prepared.PhysicalInterface != "" || m.prepared.PhysicalIfIndex > 0 {
+		return m.prepared
+	}
+	return m.lastPhysical
+}
+
+// BypassInfo returns the current TUN bypass parameters for out-of-band server tests and Aether scans.
+func (m *Manager) BypassInfo() BypassInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	phys := m.prepared
+	if phys.PhysicalInterface == "" && phys.PhysicalIfIndex == 0 {
+		phys = m.lastPhysical
+	}
+	mark := m.soMark
+	if m.active && mark <= 0 {
+		mark = 255
+	}
+	return BypassInfo{
+		Active:            m.active,
+		SOMark:            mark,
+		PhysicalInterface: phys.PhysicalInterface,
+		PhysicalIfIndex:   phys.PhysicalIfIndex,
+		PhysicalGateway:   phys.PhysicalGateway,
+		SOCKSPort:         m.bypassPort,
+	}
+}
+
 // Capabilities inspects OS and container/host permissions for TUN mode.
 func (m *Manager) Capabilities() Capabilities {
 	m.mu.Lock()
@@ -389,8 +464,13 @@ func (m *Manager) Setup(ctx context.Context, cfg model.TUNSettings, serverIPs []
 		if err := fn(ctx, cfg, serverIPs); err != nil {
 			return err
 		}
+		mark := cfg.SOFMark
+		if mark <= 0 {
+			mark = 255
+		}
 		m.mu.Lock()
 		m.active = true
+		m.soMark = mark
 		if cfg.RouteTable > 0 {
 			m.routeTable = cfg.RouteTable
 		}
@@ -409,10 +489,15 @@ func (m *Manager) Cleanup() error {
 		err := fn()
 		m.mu.Lock()
 		m.active = false
+		m.bypassPort = 0
 		m.mu.Unlock()
 		return err
 	}
-	return m.cleanupPlatform()
+	err := m.cleanupPlatform()
+	m.mu.Lock()
+	m.bypassPort = 0
+	m.mu.Unlock()
+	return err
 }
 
 // InstallWintun downloads, verifies SHA-256, and installs wintun.dll on Windows.

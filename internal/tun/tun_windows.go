@@ -38,8 +38,9 @@ type mibIPForwardRow struct {
 }
 
 var (
-	modIPHelper      = windows.NewLazySystemDLL("iphlpapi.dll")
-	procGetBestRoute = modIPHelper.NewProc("GetBestRoute")
+	modIPHelper           = windows.NewLazySystemDLL("iphlpapi.dll")
+	procGetBestRoute      = modIPHelper.NewProc("GetBestRoute")
+	procGetIpForwardTable = modIPHelper.NewProc("GetIpForwardTable")
 )
 
 func (m *Manager) detectCapabilities() Capabilities {
@@ -110,15 +111,86 @@ func getDefaultIPv4RouteWindows() (gateway string, ifIndex uint32, err error) {
 	return gw, row.DwForwardIfIndex, nil
 }
 
+func getBestPhysicalIPv4RouteWindows(excludeIface string) (gateway, ifaceName string, ifIndex uint32, err error) {
+	var size uint32
+	r1, _, _ := procGetIpForwardTable.Call(0, uintptr(unsafe.Pointer(&size)), 0)
+	if size > 0 && (r1 == uintptr(windows.ERROR_INSUFFICIENT_BUFFER) || r1 == 0) {
+		buf := make([]byte, size)
+		r2, _, _ := procGetIpForwardTable.Call(
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&size)),
+			1,
+		)
+		if r2 == 0 && len(buf) >= 4 {
+			numEntries := *(*uint32)(unsafe.Pointer(&buf[0]))
+			rowSize := unsafe.Sizeof(mibIPForwardRow{})
+			bestMetric := uint32(0xffffffff)
+			found := false
+			for i := uint32(0); i < numEntries; i++ {
+				off := 4 + uintptr(i)*rowSize
+				if off+rowSize > uintptr(len(buf)) {
+					break
+				}
+				row := (*mibIPForwardRow)(unsafe.Pointer(&buf[off]))
+				if row.DwForwardDest != 0 || row.DwForwardMask != 0 || row.DwForwardNextHop == 0 {
+					continue
+				}
+				ifc, ifErr := net.InterfaceByIndex(int(row.DwForwardIfIndex))
+				if ifErr != nil || ifc == nil {
+					continue
+				}
+				if ifc.Flags&net.FlagLoopback != 0 || ifc.Flags&net.FlagUp == 0 {
+					continue
+				}
+				if isLikelyTUNInterface(ifc.Name, excludeIface) {
+					continue
+				}
+				if !found || row.DwForwardMetric1 < bestMetric {
+					bestMetric = row.DwForwardMetric1
+					b := (*[4]byte)(unsafe.Pointer(&row.DwForwardNextHop))
+					gateway = net.IPv4(b[0], b[1], b[2], b[3]).String()
+					ifaceName = ifc.Name
+					ifIndex = row.DwForwardIfIndex
+					found = true
+				}
+			}
+			if found {
+				return gateway, ifaceName, ifIndex, nil
+			}
+		}
+	}
+
+	gw, idx, fallbackErr := getDefaultIPv4RouteWindows()
+	if fallbackErr != nil {
+		return "", "", 0, fallbackErr
+	}
+	if ifc, ifErr := net.InterfaceByIndex(int(idx)); ifErr == nil && ifc != nil {
+		if isLikelyTUNInterface(ifc.Name, excludeIface) {
+			return "", "", 0, fmt.Errorf("default route points to TUN interface %q", ifc.Name)
+		}
+		ifaceName = ifc.Name
+	}
+	return gw, ifaceName, idx, nil
+}
+
 func (m *Manager) preparePlatform(_ context.Context, cfg model.TUNSettings) (PreparedInfo, error) {
 	info := PreparedInfo{
 		InterfaceName: NormalizeInterfaceName("windows", cfg.InterfaceName),
 	}
-	if gw, ifIdx, err := getDefaultIPv4RouteWindows(); err == nil {
+	if gw, ifName, ifIdx, err := getBestPhysicalIPv4RouteWindows(info.InterfaceName); err == nil {
 		info.PhysicalGateway = gw
+		info.PhysicalInterface = ifName
 		info.PhysicalIfIndex = ifIdx
 	}
 	m.mu.Lock()
+	if info.PhysicalGateway == "" && info.PhysicalInterface == "" && info.PhysicalIfIndex == 0 &&
+		(m.lastPhysical.PhysicalGateway != "" || m.lastPhysical.PhysicalInterface != "" || m.lastPhysical.PhysicalIfIndex > 0) {
+		info.PhysicalGateway = m.lastPhysical.PhysicalGateway
+		info.PhysicalInterface = m.lastPhysical.PhysicalInterface
+		info.PhysicalIfIndex = m.lastPhysical.PhysicalIfIndex
+	} else if info.PhysicalGateway != "" || info.PhysicalInterface != "" || info.PhysicalIfIndex > 0 {
+		m.lastPhysical = info
+	}
 	m.prepared = info
 	m.mu.Unlock()
 	return info, nil
@@ -157,12 +229,22 @@ func (m *Manager) setupPlatform(ctx context.Context, cfg model.TUNSettings, serv
 
 	m.mu.Lock()
 	prep := m.prepared
+	lastPhys := m.lastPhysical
 	m.mu.Unlock()
 
 	if prep.PhysicalGateway == "" {
-		if gw, ifIdx, err := getDefaultIPv4RouteWindows(); err == nil && gw != "" {
+		if gw, ifName, ifIdx, err := getBestPhysicalIPv4RouteWindows(ifaceName); err == nil && gw != "" {
 			prep.PhysicalGateway = gw
+			prep.PhysicalInterface = ifName
 			prep.PhysicalIfIndex = ifIdx
+			m.mu.Lock()
+			m.prepared = prep
+			m.lastPhysical = prep
+			m.mu.Unlock()
+		} else if lastPhys.PhysicalGateway != "" {
+			prep.PhysicalGateway = lastPhys.PhysicalGateway
+			prep.PhysicalInterface = lastPhys.PhysicalInterface
+			prep.PhysicalIfIndex = lastPhys.PhysicalIfIndex
 		}
 	}
 
@@ -201,8 +283,13 @@ func (m *Manager) setupPlatform(ctx context.Context, cfg model.TUNSettings, serv
 		BypassRoutes:  applied,
 	})
 
+	mark := cfg.SOFMark
+	if mark <= 0 {
+		mark = 255
+	}
 	m.mu.Lock()
 	m.active = true
+	m.soMark = mark
 	m.mu.Unlock()
 	return nil
 }

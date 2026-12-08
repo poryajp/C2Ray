@@ -118,3 +118,108 @@ Failed to start: main: failed to load config files: [batch-test.json] > infra/co
 		t.Fatalf("expected idx=-1 and non-empty msg, got idx=%d msg=%q", idx2, msg2)
 	}
 }
+
+func TestConcurrentSingleTests(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	profRepo := store.NewProfileRepo(st)
+	testRepo := store.NewTestResultRepo(st)
+
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen1: %v", err)
+	}
+	defer ln1.Close()
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen2: %v", err)
+	}
+	defer ln2.Close()
+
+	for _, ln := range []net.Listener{ln1, ln2} {
+		go func(l net.Listener) {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_ = c.Close()
+			}
+		}(ln)
+	}
+
+	p1, _ := profRepo.Create(ctx, model.Profile{
+		Remark: "Single1", Protocol: "vless", Address: "127.0.0.1", Port: ln1.Addr().(*net.TCPAddr).Port,
+		Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+	})
+	p2, _ := profRepo.Create(ctx, model.Profile{
+		Remark: "Single2", Protocol: "vless", Address: "127.0.0.1", Port: ln2.Addr().(*net.TCPAddr).Port,
+		Settings: model.ProfileSettings{UUID: "22222222-2222-2222-2222-222222222222"},
+	})
+
+	var mu sync.Mutex
+	var events []ProgressEvent
+	doneCount := 0
+	allDone := make(chan struct{})
+
+	runner := NewRunner(testRepo, nil, "", t.TempDir(), func(ev ProgressEvent) {
+		mu.Lock()
+		events = append(events, ev)
+		if ev.Done && ev.Single {
+			doneCount++
+			if doneCount == 2 {
+				close(allDone)
+			}
+		}
+		mu.Unlock()
+	})
+
+	settings := model.DefaultSettings()
+	settings.Test.TimeoutSec = 1
+
+	id1, err := runner.StartSingleTest(ModeTCPing, p1, settings)
+	if err != nil {
+		t.Fatalf("StartSingleTest 1 failed: %v", err)
+	}
+	id2, err := runner.StartSingleTest(ModeTCPing, p2, settings)
+	if err != nil {
+		t.Fatalf("StartSingleTest 2 failed: %v", err)
+	}
+	if id1 == id2 {
+		t.Fatalf("expected distinct single job IDs, got %q", id1)
+	}
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for concurrent single tests")
+	}
+
+	if runner.Status().Running {
+		t.Fatalf("single tests must not mark batch Status().Running true")
+	}
+
+	got1, _ := profRepo.Get(ctx, p1.ID)
+	got2, _ := profRepo.Get(ctx, p2.ID)
+	if got1.TestResult == nil || got1.TestResult.TCPingMS == nil || *got1.TestResult.TCPingMS <= 0 {
+		t.Fatalf("expected valid tcping on p1, got %+v", got1.TestResult)
+	}
+	if got2.TestResult == nil || got2.TestResult.TCPingMS == nil || *got2.TestResult.TCPingMS <= 0 {
+		t.Fatalf("expected valid tcping on p2, got %+v", got2.TestResult)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, ev := range events {
+		if !ev.Single {
+			t.Fatalf("expected Single=true on all events, got %+v", ev)
+		}
+	}
+}

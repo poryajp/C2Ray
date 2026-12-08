@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   ClipboardPaste,
   Copy,
   CopyPlus,
@@ -15,6 +16,8 @@ import {
   ImagePlus,
   Keyboard,
   Layers,
+  Loader2,
+  MoreHorizontal,
   Play,
   Plus,
   QrCode,
@@ -22,6 +25,8 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Wrench,
+  X,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -36,12 +41,14 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
+import { CoreIcon } from "../components/CoreIcons";
 import { CountryFlag, FlagText } from "../components/FlagText";
 import { GroupFormModal } from "../components/GroupFormModal";
 import { Modal } from "../components/Modal";
 import { ProfileEditorModal } from "../components/ProfileEditorModal";
 import { useToast } from "../components/Toast";
 import * as api from "../lib/api";
+import { CORE_THEME, getProfileCoreId } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type {
   AetherScanEvent,
@@ -74,12 +81,15 @@ interface ServersPageProps {
   firefoxvpnPingEvent: FirefoxVPNPingStreamEvent | null;
   firefoxvpnRelayEvent: FirefoxVPNRelayStreamEvent | null;
   testJob: TestJobStatus | null;
+  singleTestingKeys: Record<string, boolean>;
   liveSpeedMap: Record<number, number>;
   dnsPoolsVersion: number;
   onOpenDNSScanner: (opts?: { tab?: "pools" | "scanner"; targetProfileId?: number }) => void;
   onReload: () => Promise<void>;
   onRefreshCore: () => void;
   onTestJobStarted: (status: TestJobStatus, targetIDs?: number[]) => void;
+  onSingleTestStarted: (profileId: number, mode: TestMode) => void;
+  onSingleTestFailed: (profileId: number, mode: TestMode) => void;
 }
 
 type SortKey = "order" | "remark" | "protocol" | "tcping" | "delay" | "speed";
@@ -97,12 +107,15 @@ export function ServersPage({
   firefoxvpnPingEvent,
   firefoxvpnRelayEvent,
   testJob,
+  singleTestingKeys,
   liveSpeedMap,
   dnsPoolsVersion,
   onOpenDNSScanner,
   onReload,
   onRefreshCore,
   onTestJobStarted,
+  onSingleTestStarted,
+  onSingleTestFailed,
 }: ServersPageProps) {
   const { pushToast } = useToast();
   const { locale, t } = useI18n();
@@ -138,15 +151,49 @@ export function ServersPage({
   const [editOpen, setEditOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState<Profile | null>(null);
   const [cancellingTest, setCancellingTest] = useState(false);
-  const [singleTestKey, setSingleTestKey] = useState<string | null>(null);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement>(null);
+  const [openRowMenu, setOpenRowMenu] = useState<{
+    profile: Profile;
+    index: number;
+    top: number;
+    right: number;
+    openUp: boolean;
+  } | null>(null);
+  const rowMenuRef = useRef<HTMLDivElement>(null);
+  const [tableScrollEl, setTableScrollEl] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!testJob?.running) {
-      setSingleTestKey(null);
-    }
-  }, [testJob?.running]);
+    if (!openRowMenu || !tableScrollEl) return;
+    const onScroll = () => setOpenRowMenu(null);
+    tableScrollEl.addEventListener("scroll", onScroll, { passive: true });
+    return () => tableScrollEl.removeEventListener("scroll", onScroll);
+  }, [openRowMenu, tableScrollEl]);
 
-  const [tableScrollEl, setTableScrollEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!toolsMenuOpen && !openRowMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (toolsMenuOpen && !toolsMenuRef.current?.contains(e.target as Node)) {
+        setToolsMenuOpen(false);
+      }
+      if (openRowMenu && !rowMenuRef.current?.contains(e.target as Node)) {
+        setOpenRowMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setToolsMenuOpen(false);
+        setOpenRowMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [toolsMenuOpen, openRowMenu]);
+
   const [isStacked, setIsStacked] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 680 : false,
   );
@@ -387,36 +434,38 @@ export function ServersPage({
   }
 
   async function handleRunSingleTest(mode: TestMode, profile: Profile) {
-    if (testJob?.running) {
-      pushToast(t("servers.toastTestRunning"), "info");
+    const key = `${profile.id}:${mode}`;
+    if (singleTestingKeys[key]) {
       return;
     }
     if (mode === "delay" || mode === "speed") {
-      if (profile.protocol.toLowerCase() === "aether") {
-        if (!aetherStatus?.installed) {
-          pushToast(t("servers.toastInstallAether"), "error");
-          return;
-        }
-      } else if (!coreStatus?.installed) {
+      const coreId = getProfileCoreId(profile);
+      if (coreId === "aether" && !aetherStatus?.installed) {
+        pushToast(t("servers.toastInstallAether"), "error");
+        return;
+      }
+      if (coreId === "psiphon" && !psiphonStatus?.installed) {
+        pushToast(t("psi.notInstalledHint"), "error");
+        return;
+      }
+      if (coreId === "hysteria" && !hysteriaStatus?.installed) {
+        pushToast(t("hy.binaryNotInstalled"), "error");
+        return;
+      }
+      if (coreId === "firefoxvpn" && !firefoxvpnStatus?.installed) {
+        pushToast(t("firefoxvpn.notInstalledHint"), "error");
+        return;
+      }
+      if (coreId === "xray" && !coreStatus?.installed) {
         pushToast(t("servers.toastInstallXray"), "error");
         return;
       }
     }
-    setSingleTestKey(`${profile.id}:${mode}`);
+    onSingleTestStarted(profile.id, mode);
     try {
-      const res = await api.runTests(mode, [profile.id]);
-      onTestJobStarted(
-        {
-          running: true,
-          job_id: res.job_id,
-          mode: res.mode,
-          completed: 0,
-          total: res.total,
-        },
-        [profile.id],
-      );
+      await api.runTests(mode, [profile.id], true);
     } catch (err) {
-      setSingleTestKey(null);
+      onSingleTestFailed(profile.id, mode);
       pushToast((err as Error).message, "error");
     }
   }
@@ -738,23 +787,80 @@ export function ServersPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShortcutsOpen(true)}
-            title={t("servers.shortcutsTooltip")}
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-2 text-xs text-[var(--text-secondary)] transition-colors hover:border-cyan-500/40 hover:text-[var(--text-primary)]"
-          >
-            <Keyboard className="h-3.5 w-3.5" />
-          </button>
+          <div ref={toolsMenuRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={toolsMenuOpen}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => setToolsMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-cyan-500/40 hover:bg-[var(--bg-surface)]"
+            >
+              <Wrench className="h-3.5 w-3.5 text-[var(--brand-secondary)]" />
+              <span>{t("servers.toolsMenu")}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
+                  toolsMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setBalancerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:border-indigo-500/40 hover:bg-[var(--bg-surface)]"
-          >
-            <Layers className="h-3.5 w-3.5 text-[var(--brand-secondary)]" />
-            {t("servers.balancers")}
-          </button>
+            {toolsMenuOpen && (
+              <div
+                role="menu"
+                className="glass-elevated absolute right-0 z-40 mt-1.5 w-56 rounded-2xl border border-[var(--border-strong)] p-1.5 shadow-2xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setBalancerOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-muted)]"
+                >
+                  <Layers className="h-3.5 w-3.5 text-[var(--brand-secondary)]" />
+                  <span>{t("servers.balancers")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    void handleDeduplicate();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-muted)]"
+                >
+                  <Filter className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+                  <span>{t("servers.dedupe")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setShortcutsOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-muted)]"
+                >
+                  <Keyboard className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                  <span>{t("servers.shortcutsTitle")}</span>
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    void handlePruneTimeouts();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--status-danger)] transition-colors hover:bg-red-500/10"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{t("servers.pruneTimeouts")}</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {coreStatus?.running ? (
             <button
@@ -839,56 +945,9 @@ export function ServersPage({
               <option value="delay">{t("servers.sortDelay")}</option>
               <option value="speed">{t("servers.sortSpeed")}</option>
             </select>
-
-            <button
-              type="button"
-              onClick={() => void handleSelectFastest()}
-              title={t("servers.fastestTitle")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-[var(--status-success)] hover:bg-emerald-500/18"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {t("servers.fastest")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleDeduplicate()}
-              title={t("servers.dedupeTitle")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-cyan-500/40 hover:text-[var(--text-primary)]"
-            >
-              <Filter className="h-3.5 w-3.5" />
-              {t("servers.dedupe")}
-            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {selectedIDs.size > 0 && (
-              <>
-                <select
-                  aria-label="Move selected servers to group"
-                  value=""
-                  onChange={(e) => void handleMoveSelectedGroup(e.target.value)}
-                  className="c2ray-input w-auto py-1.5 text-xs"
-                >
-                  <option value="">
-                    {t("servers.moveTo", { count: selectedIDs.size })}
-                  </option>
-                  <option value="default">{t("servers.defaultGroup")}</option>
-                  {subscriptions.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void handleBulkDelete()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs font-semibold text-[var(--status-danger)] transition-colors hover:border-red-500/45 hover:bg-red-500/18"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("servers.deleteSelected", { count: selectedIDs.size })}
-                </button>
-              </>
-            )}
             <button
               type="button"
               onClick={() => {
@@ -911,7 +970,7 @@ export function ServersPage({
           </div>
         </div>
 
-        {/* Testing Bar (inline test progress right next to Prune Timeouts — zero vertical jump) */}
+        {/* Batch Testing Bar (progress bar only appears for batch jobs, never single-config tests) */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -945,20 +1004,21 @@ export function ServersPage({
             </button>
             <button
               type="button"
+              onClick={() => void handleSelectFastest()}
+              title={t("servers.fastestTitle")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-[var(--status-success)] hover:bg-emerald-500/18"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {t("servers.fastest")}
+            </button>
+            <button
+              type="button"
               disabled={!coreStatus?.running || checkingIP}
               onClick={() => void handleCheckExitIP()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-cyan-500/40 disabled:opacity-45 disabled:hover:border-[var(--border-subtle)]"
             >
               <Globe className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
               {checkingIP ? t("servers.checking") : t("servers.exitIp")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handlePruneTimeouts()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-2.5 py-1.5 text-xs font-medium text-[var(--status-danger)] transition-colors hover:border-red-500/45 hover:bg-red-500/18"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {t("servers.pruneTimeouts")}
             </button>
           </div>
 
@@ -1013,6 +1073,49 @@ export function ServersPage({
             )}
           </div>
         </div>
+
+        {/* Contextual Bulk Selection Bar */}
+        {selectedIDs.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/8 px-3 py-2 text-xs">
+            <span className="font-semibold text-[var(--brand-primary)] tabular-nums">
+              {t("servers.selectedCount", { count: selectedIDs.size })}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Move selected servers to group"
+                value=""
+                onChange={(e) => void handleMoveSelectedGroup(e.target.value)}
+                className="c2ray-input w-auto py-1 text-xs"
+              >
+                <option value="">
+                  {t("servers.moveTo", { count: selectedIDs.size })}
+                </option>
+                <option value="default">{t("servers.defaultGroup")}</option>
+                {subscriptions.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void handleBulkDelete()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-[var(--status-danger)] transition-colors hover:border-red-500/45 hover:bg-red-500/18"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t("servers.deleteSelected", { count: selectedIDs.size })}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIDs(new Set())}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3 w-3" />
+                {t("servers.clearSelection")}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Virtualized semantic responsive table */}
@@ -1078,6 +1181,8 @@ export function ServersPage({
                   const p = filtered[vRow.index];
                   const isActive = p.is_active;
                   const tr = p.test_result;
+                  const rowCoreId = getProfileCoreId(p);
+                  const rowTheme = CORE_THEME[rowCoreId];
                   const addrText = p.is_custom
                     ? t("servers.customJson")
                     : p.protocol === "aether"
@@ -1116,7 +1221,7 @@ export function ServersPage({
                       data-index={vRow.index}
                       ref={rowVirtualizer.measureElement}
                       className={`server-row transition-colors hover:bg-[var(--bg-muted)] ${
-                        isActive ? "bg-cyan-500/8" : ""
+                        isActive ? rowTheme.rowActiveBg : ""
                       }`}
                     >
                       <td data-label={t("servers.colSelect")}>
@@ -1145,43 +1250,7 @@ export function ServersPage({
                         </div>
                       </th>
                       <td data-label={t("servers.colProtocol")} className="whitespace-nowrap">
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                            p.protocol === "aether"
-                              ? "bg-violet-500/18 text-violet-700 dark:text-violet-300"
-                              : p.protocol === "psiphon"
-                                ? "bg-sky-500/18 text-sky-700 dark:text-sky-300"
-                                : p.protocol === "dnstunnel"
-                                  ? "bg-sky-500/18 text-sky-700 dark:text-sky-300"
-                                  : p.protocol === "firefoxvpn"
-                                    ? "bg-orange-500/18 text-orange-700 dark:text-orange-300"
-                                    : p.protocol === "hysteria2" && p.settings.hy_core === "hysteria"
-                                      ? "bg-amber-500/20 text-amber-800 dark:bg-amber-500/18 dark:text-amber-300"
-                                      : "bg-indigo-500/12 text-[var(--brand-secondary)]"
-                          }`}
-                        >
-                          {p.protocol === "psiphon"
-                            ? `PSIPHON${p.settings.psiphon?.region ? ` · ${p.settings.psiphon.region}` : ""}${p.settings.psiphon?.run_mode === "standalone" ? " · STANDALONE" : ""}`
-                            : p.protocol === "firefoxvpn"
-                              ? "FIREFOX VPN"
-                              : p.protocol === "aether" && p.settings.aether?.psiphon_mode && p.settings.aether.psiphon_mode !== "off"
-                              ? `AETHER · PSI:${p.settings.aether.psiphon_mode.toUpperCase()}`
-                              : p.protocol === "dnstunnel"
-                            ? p.settings.dnstunnel?.engine === "cottendns" &&
-                              p.settings.dnstunnel?.cotten?.tunnel_mode === "cottenmax"
-                              ? "CottenMax"
-                              : p.settings.dnstunnel?.engine === "cottendns"
-                                ? "CottenDNS"
-                                : p.settings.dnstunnel?.engine === "masterdns"
-                                  ? "MasterDNS"
-                                  : p.settings.dnstunnel?.engine === "stormdns"
-                                    ? "StormDNS"
-                                    : p.settings.dnstunnel?.engine === "soar"
-                                      ? "Soar"
-                                      : "DNS Tunnel"
-                            : p.protocol}
-                        </span>
-                        {p.protocol === "hysteria2" && (
+                        {p.protocol === "hysteria2" ? (
                           <button
                             type="button"
                             onClick={async () => {
@@ -1199,18 +1268,41 @@ export function ServersPage({
                               await onReload();
                             }}
                             title={t("servers.switchHyCoreTip")}
-                            className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase transition-colors ${
-                              p.settings.hy_core === "hysteria"
-                                ? "bg-amber-500/22 text-amber-800 hover:bg-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300"
-                                : "bg-cyan-500/15 text-[var(--brand-primary)] hover:bg-cyan-500/25"
-                            }`}
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase transition-colors hover:brightness-110 ${rowTheme.badge}`}
                           >
+                            <CoreIcon name={rowCoreId} className="h-3 w-3 shrink-0" />
                             {p.settings.hy_core === "hysteria"
                               ? p.settings.hysteria?.run_mode === "standalone"
                                 ? "HY2 · Direct"
                                 : "HY2 · Hysteria"
                               : "HY2 · Xray"}
                           </button>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${rowTheme.badge}`}
+                          >
+                            <CoreIcon name={rowCoreId} className="h-3 w-3 shrink-0" />
+                            {p.protocol === "psiphon"
+                              ? `PSIPHON${p.settings.psiphon?.region ? ` · ${p.settings.psiphon.region}` : ""}${p.settings.psiphon?.run_mode === "standalone" ? " · STANDALONE" : ""}`
+                              : p.protocol === "firefoxvpn"
+                                ? "FIREFOX VPN"
+                                : p.protocol === "aether" && p.settings.aether?.psiphon_mode && p.settings.aether.psiphon_mode !== "off"
+                                ? `AETHER · PSI:${p.settings.aether.psiphon_mode.toUpperCase()}`
+                                : p.protocol === "dnstunnel"
+                              ? p.settings.dnstunnel?.engine === "cottendns" &&
+                                p.settings.dnstunnel?.cotten?.tunnel_mode === "cottenmax"
+                                ? "CottenMax"
+                                : p.settings.dnstunnel?.engine === "cottendns"
+                                  ? "CottenDNS"
+                                  : p.settings.dnstunnel?.engine === "masterdns"
+                                    ? "MasterDNS"
+                                    : p.settings.dnstunnel?.engine === "stormdns"
+                                      ? "StormDNS"
+                                      : p.settings.dnstunnel?.engine === "soar"
+                                        ? "Soar"
+                                        : "DNS Tunnel"
+                              : p.protocol}
+                          </span>
                         )}
                       </td>
                       <td
@@ -1401,8 +1493,9 @@ export function ServersPage({
                           }
                           className="inline-flex min-w-[52px] items-center justify-start rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-cyan-500/12 hover:ring-1 hover:ring-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                         >
-                          {singleTestKey === `${p.id}:tcping` ? (
-                            <span className="animate-pulse font-medium text-[var(--brand-primary)]">
+                          {singleTestingKeys[`${p.id}:tcping`] ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-[var(--brand-primary)]">
+                              <Loader2 className="h-3 w-3 animate-spin" />
                               {t("servers.testing")}
                             </span>
                           ) : tr?.tcping_ms != null && tr.tcping_ms > 0 ? (
@@ -1438,8 +1531,9 @@ export function ServersPage({
                           }
                           className="inline-flex min-w-[54px] items-center justify-start rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-emerald-500/12 hover:ring-1 hover:ring-emerald-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                         >
-                          {singleTestKey === `${p.id}:delay` ? (
-                            <span className="animate-pulse font-medium text-[var(--status-success)]">
+                          {singleTestingKeys[`${p.id}:delay`] ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-[var(--status-success)]">
+                              <Loader2 className="h-3 w-3 animate-spin" />
                               {t("servers.testing")}
                             </span>
                           ) : tr?.delay_ms != null && tr.delay_ms > 0 ? (
@@ -1480,8 +1574,9 @@ export function ServersPage({
                               <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-400" />
                               {liveSpeedMap[p.id].toFixed(1)} Mbps
                             </span>
-                          ) : singleTestKey === `${p.id}:speed` ? (
-                            <span className="animate-pulse font-medium text-[var(--brand-secondary)]">
+                          ) : singleTestingKeys[`${p.id}:speed`] ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-[var(--brand-secondary)]">
+                              <Loader2 className="h-3 w-3 animate-spin" />
                               {t("servers.testing")}
                             </span>
                           ) : tr?.speed_mbps != null && tr.speed_mbps >= 0 ? (
@@ -1515,49 +1610,12 @@ export function ServersPage({
                             )}
                             {isActive ? t("common.active") : t("common.connect")}
                           </button>
-                          {canReorder && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={vRow.index === 0}
-                                onClick={() => void handleMoveOrder(vRow.index, -1)}
-                                aria-label={`Move ${p.remark} up`}
-                                title={t("servers.moveUp")}
-                                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-1 text-[var(--text-secondary)] transition-colors hover:border-cyan-500/35 hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:border-[var(--border-subtle)] disabled:hover:text-[var(--text-secondary)]"
-                              >
-                                <ArrowUp className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={vRow.index === filtered.length - 1}
-                                onClick={() => void handleMoveOrder(vRow.index, 1)}
-                                aria-label={`Move ${p.remark} down`}
-                                title={t("servers.moveDown")}
-                                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-1 text-[var(--text-secondary)] transition-colors hover:border-cyan-500/35 hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:border-[var(--border-subtle)] disabled:hover:text-[var(--text-secondary)]"
-                              >
-                                <ArrowDown className="h-3 w-3" />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await api.cloneProfile(p.id);
-                              pushToast(t("servers.toastCloned", { remark: p.remark }), "success");
-                              await onReload();
-                            }}
-                            aria-label={`Clone ${p.remark}`}
-                            title={t("servers.cloneServer")}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-1 text-[var(--text-secondary)] transition-colors hover:border-cyan-500/35 hover:text-[var(--text-primary)]"
-                          >
-                            <CopyPlus className="h-3.5 w-3.5" />
-                          </button>
                           <button
                             type="button"
                             onClick={() => openEditModal(p)}
                             aria-label={`Edit ${p.remark}`}
                             title={t("servers.editServer")}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-1 text-[var(--text-secondary)] transition-colors hover:border-cyan-500/35 hover:text-[var(--text-primary)]"
+                            className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
@@ -1566,7 +1624,7 @@ export function ServersPage({
                             onClick={() => void handleShare(p)}
                             aria-label={`Share ${p.remark}`}
                             title={t("servers.shareLink")}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-1 text-[var(--text-secondary)] transition-colors hover:border-cyan-500/35 hover:text-[var(--text-primary)]"
+                            className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
                           >
                             <QrCode className="h-3.5 w-3.5" />
                           </button>
@@ -1579,9 +1637,34 @@ export function ServersPage({
                             }}
                             aria-label={`Delete ${p.remark}`}
                             title={t("servers.deleteServer")}
-                            className="rounded-lg border border-red-500/25 bg-red-500/10 p-1 text-[var(--status-danger)] transition-colors hover:border-red-500/45 hover:bg-red-500/18"
+                            className="rounded-lg p-1.5 text-[var(--status-danger)]/85 transition-colors hover:bg-red-500/12 hover:text-[var(--status-danger)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-expanded={openRowMenu?.profile.id === p.id}
+                            aria-label={t("servers.moreActions")}
+                            title={t("servers.moreActions")}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              if (openRowMenu?.profile.id === p.id) {
+                                setOpenRowMenu(null);
+                                return;
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const openUp = window.innerHeight - rect.bottom < 160 && rect.top > 160;
+                              setOpenRowMenu({
+                                profile: p,
+                                index: vRow.index,
+                                top: openUp ? rect.top - 6 : rect.bottom + 6,
+                                right: Math.max(8, window.innerWidth - rect.right),
+                                openUp,
+                              });
+                            }}
+                            className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>
@@ -1598,6 +1681,68 @@ export function ServersPage({
           </div>
         )}
       </div>
+
+      {openRowMenu && (
+        <div
+          ref={rowMenuRef}
+          role="menu"
+          style={{
+            position: "fixed",
+            top: openRowMenu.top,
+            right: openRowMenu.right,
+            transform: openRowMenu.openUp ? "translateY(-100%)" : undefined,
+          }}
+          className="glass-elevated z-50 w-44 rounded-2xl border border-[var(--border-strong)] p-1.5 shadow-2xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={async () => {
+              const target = openRowMenu.profile;
+              setOpenRowMenu(null);
+              await api.cloneProfile(target.id);
+              pushToast(t("servers.toastCloned", { remark: target.remark }), "success");
+              await onReload();
+            }}
+            className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-muted)]"
+          >
+            <CopyPlus className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+            <span>{t("servers.cloneServer")}</span>
+          </button>
+          {canReorder && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={openRowMenu.index === 0}
+                onClick={async () => {
+                  const idx = openRowMenu.index;
+                  setOpenRowMenu(null);
+                  await handleMoveOrder(idx, -1);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-40"
+              >
+                <ArrowUp className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                <span>{t("servers.moveUp")}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={openRowMenu.index === filtered.length - 1}
+                onClick={async () => {
+                  const idx = openRowMenu.index;
+                  setOpenRowMenu(null);
+                  await handleMoveOrder(idx, 1);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-40"
+              >
+                <ArrowDown className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                <span>{t("servers.moveDown")}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Keyboard Shortcuts Modal */}
       <Modal

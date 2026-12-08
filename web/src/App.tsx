@@ -31,6 +31,7 @@ import type {
   Profile,
   PsiphonStatus,
   Subscription,
+  TUNStatusResponse,
   TestJobStatus,
   TestProgressEvent,
   TrafficSample,
@@ -64,6 +65,7 @@ function ControlPlane() {
   const [capturingConnections, setCapturingConnections] = useState(false);
   const [trafficHistory, setTrafficHistory] = useState<TrafficSample[]>([]);
   const [testJob, setTestJob] = useState<TestJobStatus | null>(null);
+  const [singleTestingKeys, setSingleTestingKeys] = useState<Record<string, boolean>>({});
   const [liveSpeedMap, setLiveSpeedMap] = useState<Record<number, number>>({});
   const [coreProgress, setCoreProgress] = useState<DownloadProgress | null>(null);
   const [coreSpeedHistory, setCoreSpeedHistory] = useState<number[]>([]);
@@ -71,6 +73,8 @@ function ControlPlane() {
   const [aetherSpeedHistory, setAetherSpeedHistory] = useState<number[]>([]);
   const [aetherScanEvent, setAetherScanEvent] = useState<AetherScanEvent | null>(null);
   const [psiphonStatus, setPsiphonStatus] = useState<PsiphonStatus | null>(null);
+  const [psiphonProgress, setPsiphonProgress] = useState<DownloadProgress | null>(null);
+  const [psiphonSpeedHistory, setPsiphonSpeedHistory] = useState<number[]>([]);
   const [hysteriaStatus, setHysteriaStatus] = useState<HysteriaStatus | null>(null);
   const [hysteriaProgress, setHysteriaProgress] = useState<DownloadProgress | null>(null);
   const [hysteriaSpeedHistory, setHysteriaSpeedHistory] = useState<number[]>([]);
@@ -89,6 +93,8 @@ function ControlPlane() {
   const [firefoxvpnRelayEvent, setFirefoxVPNRelayEvent] = useState<FirefoxVPNRelayStreamEvent | null>(null);
   const [geoProgress, setGeoProgress] = useState<DownloadProgress | null>(null);
   const [geoSpeedHistory, setGeoSpeedHistory] = useState<number[]>([]);
+  const [tunStatus, setTunStatus] = useState<TUNStatusResponse | null>(null);
+  const [togglingTUN, setTogglingTUN] = useState(false);
   const [apiOnline, setApiOnline] = useState(true);
   const [dismissedOpenProxyWarn, setDismissedOpenProxyWarn] = useState(false);
   const [dismissedHttpWarn, setDismissedHttpWarn] = useState(false);
@@ -108,7 +114,7 @@ function ControlPlane() {
 
   const loadWorkspace = useCallback(async () => {
     try {
-      const [boot, profRes, subRes, healthRes, jobRes, logsRes, connRes] =
+      const [boot, profRes, subRes, healthRes, jobRes, logsRes, connRes, tunRes] =
         await Promise.all([
           api.getBootstrap(),
           api.listProfiles(),
@@ -117,6 +123,7 @@ function ControlPlane() {
           api.getTestsStatus(),
           api.getLogs(),
           api.listConnections(),
+          api.getTUNStatus().catch(() => null),
         ]);
       setBootstrap(boot);
       setCoreStatus(boot.core);
@@ -125,6 +132,7 @@ function ControlPlane() {
       if (boot.hysteria) setHysteriaStatus(boot.hysteria);
       if (boot.dnstunnel) setDNSTunnelStatus(boot.dnstunnel);
       if (boot.firefoxvpn) setFirefoxVPNStatus(boot.firefoxvpn);
+      if (tunRes) setTunStatus(tunRes);
       setGeoStatus(boot.geo);
       setProfiles(profRes.profiles || []);
       setSubscriptions(subRes.subscriptions || []);
@@ -208,7 +216,17 @@ function ControlPlane() {
       if (jobID && clearedJobIDRef.current === jobID) return;
       if (jobID) clearedJobIDRef.current = jobID;
       if (mode === "speed") {
-        setLiveSpeedMap({});
+        setLiveSpeedMap((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          for (const id of targetIDs) {
+            if (id in next) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
       }
       const idSet = new Set(targetIDs);
       setProfiles((prev) =>
@@ -242,6 +260,28 @@ function ControlPlane() {
       );
     },
     [clearProfileMetricsForJob],
+  );
+
+  const handleSingleTestStarted = useCallback(
+    (profileId: number, mode: TestProgressEvent["mode"]) => {
+      const k = `${profileId}:${mode}`;
+      setSingleTestingKeys((prev) => ({ ...prev, [k]: true }));
+      clearProfileMetricsForJob(undefined, mode, [profileId]);
+    },
+    [clearProfileMetricsForJob],
+  );
+
+  const handleSingleTestFailed = useCallback(
+    (profileId: number, mode: TestProgressEvent["mode"]) => {
+      const k = `${profileId}:${mode}`;
+      setSingleTestingKeys((prev) => {
+        if (!(k in prev)) return prev;
+        const next = { ...prev };
+        delete next[k];
+        return next;
+      });
+    },
+    [],
   );
 
   useWebSocket({
@@ -300,13 +340,15 @@ function ControlPlane() {
     }, []),
     onTestProgress: useCallback(
       (ev: TestProgressEvent) => {
-        setTestJob({
-          running: !ev.done,
-          job_id: ev.job_id,
-          mode: ev.mode,
-          completed: ev.completed,
-          total: ev.total,
-        });
+        if (!ev.single) {
+          setTestJob({
+            running: !ev.done,
+            job_id: ev.job_id,
+            mode: ev.mode,
+            completed: ev.completed,
+            total: ev.total,
+          });
+        }
         if (ev.cleared_ids && ev.cleared_ids.length > 0) {
           clearProfileMetricsForJob(ev.job_id, ev.mode, ev.cleared_ids);
         }
@@ -362,8 +404,24 @@ function ControlPlane() {
               return { ...p, test_result: merged };
             }),
           );
+          if (ev.single) {
+            handleSingleTestFailed(res.profile_id, ev.mode);
+          }
         }
         if (ev.done) {
+          if (ev.single) {
+            const pid = ev.result?.profile_id ?? ev.profile_id;
+            if (pid) {
+              handleSingleTestFailed(pid, ev.mode);
+              setLiveSpeedMap((prev) => {
+                if (!(pid in prev)) return prev;
+                const next = { ...prev };
+                delete next[pid];
+                return next;
+              });
+            }
+            return;
+          }
           setLiveSpeedMap({});
           pushToast(
             ev.cancelled
@@ -384,7 +442,7 @@ function ControlPlane() {
             .catch(() => {});
         }
       },
-      [clearProfileMetricsForJob, pushToast, t],
+      [clearProfileMetricsForJob, handleSingleTestFailed, pushToast, t],
     ),
     onDownloadProgress: useCallback((ev: DownloadProgress) => {
       if (ev.task === "core") {
@@ -400,6 +458,13 @@ function ControlPlane() {
           setAetherSpeedHistory([]);
         } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
           setAetherSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
+        }
+      } else if (ev.task === "psiphon") {
+        setPsiphonProgress(ev);
+        if (ev.stage === "resolving") {
+          setPsiphonSpeedHistory([]);
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setPsiphonSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
         }
       } else if (ev.task === "hysteria") {
         setHysteriaProgress(ev);
@@ -466,6 +531,31 @@ function ControlPlane() {
     setBootstrap((prev) => (prev ? { ...prev, settings: next } : prev));
   }
 
+  const handleToggleTUN = useCallback(
+    async (enabled: boolean) => {
+      setTogglingTUN(true);
+      try {
+        const res = await api.toggleTUN(enabled);
+        setTunStatus(res);
+        setBootstrap((prev) =>
+          prev
+            ? { ...prev, settings: { ...prev.settings, tun: res.settings } }
+            : prev,
+        );
+        void refreshCore();
+        pushToast(
+          enabled ? t("settings.toastTunEnabled") : t("settings.toastTunDisabled"),
+          "success",
+        );
+      } catch (err) {
+        pushToast((err as Error).message, "error");
+      } finally {
+        setTogglingTUN(false);
+      }
+    },
+    [pushToast, refreshCore, t],
+  );
+
   async function handleLogout() {
     await api.logout();
     setLogs([]);
@@ -514,6 +604,12 @@ function ControlPlane() {
             hideLogout={Boolean(authState.loopback_bypass)}
             apiOnline={apiOnline}
             coreRunning={Boolean(coreStatus?.running)}
+            coreStatus={coreStatus}
+            aetherStatus={aetherStatus}
+            psiphonStatus={psiphonStatus}
+            hysteriaStatus={hysteriaStatus}
+            dnstunnelStatus={dnstunnelStatus}
+            firefoxvpnStatus={firefoxvpnStatus}
             arch={bootstrap?.version.arch ?? health?.version?.arch}
           />
 
@@ -623,12 +719,15 @@ function ControlPlane() {
                       firefoxvpnPingEvent={firefoxvpnPingEvent}
                       firefoxvpnRelayEvent={firefoxvpnRelayEvent}
                       testJob={testJob}
+                      singleTestingKeys={singleTestingKeys}
                       liveSpeedMap={liveSpeedMap}
                       dnsPoolsVersion={dnsPoolsVersion}
                       onOpenDNSScanner={openDNSScanner}
                       onReload={loadWorkspace}
                       onRefreshCore={refreshCore}
                       onTestJobStarted={handleTestJobStarted}
+                      onSingleTestStarted={handleSingleTestStarted}
+                      onSingleTestFailed={handleSingleTestFailed}
                     />
                   )}
                   {section === "subscriptions" && (
@@ -661,6 +760,8 @@ function ControlPlane() {
                       coreSpeedHistory={coreSpeedHistory}
                       aetherProgress={aetherProgress}
                       aetherSpeedHistory={aetherSpeedHistory}
+                      psiphonProgress={psiphonProgress}
+                      psiphonSpeedHistory={psiphonSpeedHistory}
                       hysteriaProgress={hysteriaProgress}
                       hysteriaSpeedHistory={hysteriaSpeedHistory}
                       dnstunnelProgress={dnstunnelProgress}
@@ -716,6 +817,8 @@ function ControlPlane() {
                     <SettingsPage
                       bootstrap={bootstrap}
                       profiles={profiles}
+                      tunStatus={tunStatus}
+                      onTunStatusChange={setTunStatus}
                       themePreference={preference}
                       systemTheme={systemTheme}
                       onSetTheme={setPreference}
@@ -729,11 +832,17 @@ function ControlPlane() {
 
             <StatusDock
               bootstrap={bootstrap}
+              profiles={profiles}
               coreStatus={coreStatus}
               aetherStatus={aetherStatus}
               psiphonStatus={psiphonStatus}
               hysteriaStatus={hysteriaStatus}
               dnstunnelStatus={dnstunnelStatus}
+              firefoxvpnStatus={firefoxvpnStatus}
+              tunStatus={tunStatus}
+              togglingTUN={togglingTUN}
+              onToggleTUN={handleToggleTUN}
+              onOpenSettings={() => setSection("settings")}
               health={health}
             />
           </div>

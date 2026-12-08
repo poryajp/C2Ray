@@ -836,10 +836,10 @@ export const previewProfileOutbound = (profile: Partial<Profile>) =>
   });
 
 // Tests
-export const runTests = (mode: TestMode, profile_ids: number[]) =>
-  request<{ job_id: string; mode: TestMode; total: number }>("/api/v1/tests/run", {
+export const runTests = (mode: TestMode, profile_ids: number[], single = false) =>
+  request<{ job_id: string; mode: TestMode; total: number; single?: boolean }>("/api/v1/tests/run", {
     method: "POST",
-    body: JSON.stringify({ mode, profile_ids }),
+    body: JSON.stringify(single ? { mode, profile_ids, single: true } : { mode, profile_ids }),
   });
 
 export const cancelTests = () =>

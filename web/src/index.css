@@ -230,18 +230,78 @@ body {
   overflow-x: hidden;
 }
 
-.glass-surface {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+@layer components {
+  .glass-surface {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+  }
+
+  .glass-elevated {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+  }
 }
 
-.glass-elevated {
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
+/* Unified natural hover, press, and focus-visible system for all eligible buttons */
+@layer base {
+  :where(button) {
+    cursor: pointer;
+    transition:
+      translate 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      scale 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 150ms ease-out,
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      color 150ms ease-out,
+      filter 150ms ease-out,
+      opacity 150ms ease-out;
+  }
+
+  :where(button:disabled, button[aria-disabled="true"]) {
+    cursor: not-allowed;
+  }
+
+  :where(
+    button:not(:disabled):not([aria-disabled="true"]):not([role="tab"]):not([role="option"]):not([role="menuitem"]):not([role="combobox"]):not(.core-card-select):not(.c2ray-no-lift)
+  ):hover {
+    translate: 0 -2px;
+    box-shadow: 0 6px 16px -6px rgba(2, 6, 23, 0.28);
+    filter: brightness(1.06);
+  }
+
+  :where(
+    button:not(:disabled):not([aria-disabled="true"]):not([role="tab"]):not([role="option"]):not([role="menuitem"]):not([role="combobox"]):not(.core-card-select):not(.c2ray-no-lift)
+  ):active {
+    translate: 0 0;
+    scale: 0.97;
+    filter: brightness(0.98);
+  }
+
+  /* Keep sidebar buttons, nav links, and sticky table-header sort buttons grounded */
+  :where(aside button, nav button, thead button):hover,
+  :where(aside button, nav button, thead button):active {
+    translate: none;
+    scale: none;
+    box-shadow: none;
+    filter: none;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(button):hover,
+    :where(button):active {
+      translate: none;
+      scale: none;
+    }
+  }
 }
 
 .surface-grid {
@@ -279,6 +339,15 @@ dialog.c2ray-dialog:modal {
   height: fit-content;
   max-height: 90dvh;
   overscroll-behavior: contain;
+}
+
+dialog.c2ray-dialog.c2ray-dialog-fixed:modal {
+  height: min(84dvh, 720px);
+  max-height: 90dvh;
+}
+
+.c2ray-editor-scroll {
+  scrollbar-gutter: stable;
 }
 
 dialog.c2ray-dialog::backdrop {
@@ -365,6 +434,157 @@ input[type="checkbox"][switch]:focus-visible {
 
   progress.c2ray-progress.c2ray-progress-geo {
     --progress-bar-fill: linear-gradient(90deg, var(--status-success), #14b8a6);
+  }
+
+  progress.c2ray-progress.c2ray-progress-xray {
+    --progress-bar-fill: linear-gradient(90deg, #06b6d4, #0ea5e9);
+  }
+
+  progress.c2ray-progress.c2ray-progress-aether {
+    --progress-bar-fill: linear-gradient(90deg, #8b5cf6, #9333ea);
+  }
+
+  progress.c2ray-progress.c2ray-progress-psiphon {
+    --progress-bar-fill: linear-gradient(90deg, #ec4899, #c026d3);
+  }
+
+  progress.c2ray-progress.c2ray-progress-hysteria {
+    --progress-bar-fill: linear-gradient(90deg, #f59e0b, #eab308);
+  }
+
+  progress.c2ray-progress.c2ray-progress-dnstunnel {
+    --progress-bar-fill: linear-gradient(90deg, #3b82f6, #6366f1);
+  }
+
+  progress.c2ray-progress.c2ray-progress-firefoxvpn {
+    --progress-bar-fill: linear-gradient(90deg, #f97316, #f43f5e);
+  }
+}
+
+/* Shared button primitives, interactive cards & Core Fleet Card selection/hover system */
+@layer components {
+  .c2ray-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.75rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .c2ray-btn-primary {
+    background-image: linear-gradient(to right, #06b6d4, #6366f1);
+    color: #ffffff;
+    box-shadow: 0 4px 12px -2px rgba(6, 182, 212, 0.28);
+  }
+
+  .c2ray-btn-primary:not(:disabled):hover {
+    box-shadow: 0 10px 22px -6px rgba(6, 182, 212, 0.42);
+  }
+
+  .c2ray-btn-secondary {
+    border: 1px solid var(--border-strong);
+    background-color: var(--bg-muted);
+    color: var(--text-primary);
+  }
+
+  .c2ray-btn-secondary:not(:disabled):hover {
+    border-color: rgba(6, 182, 212, 0.45);
+    background-color: rgba(6, 182, 212, 0.1);
+  }
+
+  .c2ray-btn-danger {
+    border: 1px solid rgba(239, 68, 68, 0.25);
+    background-color: rgba(239, 68, 68, 0.1);
+    color: var(--status-danger);
+  }
+
+  .c2ray-btn-danger:not(:disabled):hover {
+    border-color: rgba(239, 68, 68, 0.45);
+    background-color: rgba(239, 68, 68, 0.2);
+    box-shadow: 0 8px 18px -6px rgba(239, 68, 68, 0.25);
+  }
+
+  .c2ray-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+    padding: 0.375rem;
+    color: var(--text-secondary);
+  }
+
+  .c2ray-btn-icon:not(:disabled):hover {
+    border-color: rgba(6, 182, 212, 0.45);
+    background-color: rgba(6, 182, 212, 0.12);
+    color: var(--brand-primary);
+  }
+
+  .c2ray-no-lift:hover,
+  .c2ray-no-lift:active {
+    translate: none !important;
+  }
+
+  .c2ray-card-interactive,
+  .core-fleet-card {
+    transition:
+      translate 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      scale 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 150ms ease-out,
+      border-color 150ms ease-out,
+      background-color 150ms ease-out,
+      opacity 150ms ease-out;
+  }
+
+  .c2ray-card-interactive:hover,
+  .core-fleet-card:hover {
+    translate: 0 -2px;
+    box-shadow: 0 12px 28px -10px rgba(2, 6, 23, 0.35);
+  }
+
+  .c2ray-card-interactive:active:not(:has(button:not(.core-card-select):active)),
+  .core-fleet-card:active:not(:has(button:not(.core-card-select):active)) {
+    translate: 0 0;
+    scale: 0.985;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .c2ray-card-interactive:hover,
+    .c2ray-card-interactive:active,
+    .core-fleet-card:hover,
+    .core-fleet-card:active {
+      translate: none;
+      scale: none;
+    }
+  }
+
+  .core-fleet-card {
+    position: relative;
+    container-type: inline-size;
+  }
+
+  .core-fleet-card .core-card-select:focus-visible {
+    outline: none;
+  }
+
+  .core-fleet-card:has(.core-card-select:focus-visible) {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+  }
+
+  .core-fleet-card .core-card-select::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  .core-fleet-card :is(button:not(.core-card-select), a, input, select, label) {
+    position: relative;
+    z-index: 1;
   }
 }
 
@@ -485,15 +705,19 @@ textarea.c2ray-textarea-auto {
 }
 
 .c2ray-tab[aria-selected="true"] {
-  color: var(--brand-primary);
+  color: var(--tab-accent, var(--brand-primary));
 }
 
 .c2ray-tab[aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset: auto 0 0;
-  border-block-end: 3px solid var(--brand-primary);
+  border-block-end: 3px solid var(--tab-accent, var(--brand-primary));
   border-radius: 3px 3px 0 0;
+}
+
+.c2ray-tablist-animated .c2ray-tab[aria-selected="true"]::after {
+  display: none;
 }
 
 @keyframes c2ray-progress-indeterminate {

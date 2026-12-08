@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type ChangeEvent } from "react";
 import * as api from "../lib/api";
+import { CORE_THEME } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type {
   DNSResolverProfile,
@@ -318,7 +319,7 @@ export function DNSResolverScannerModal({
             onClick={() => setTab("scanner")}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
               tab === "scanner"
-                ? "bg-sky-500/18 text-sky-700 dark:text-sky-300"
+                ? CORE_THEME.dnstunnel.badge
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -330,7 +331,7 @@ export function DNSResolverScannerModal({
             onClick={() => setTab("pools")}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
               tab === "pools"
-                ? "bg-sky-500/18 text-sky-700 dark:text-sky-300"
+                ? CORE_THEME.dnstunnel.badge
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -342,7 +343,7 @@ export function DNSResolverScannerModal({
         {tab === "pools" && (
           <div className="space-y-4">
             {/* KevinNet Dataset Banner */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-500/25 bg-sky-500/8 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-500/25 bg-blue-500/8 p-3.5">
               <div className="space-y-0.5">
                 <p className="text-xs font-semibold text-[var(--text-primary)]">
                   KevinNet DNS Dataset (MIT)
@@ -359,7 +360,7 @@ export function DNSResolverScannerModal({
                     type="checkbox"
                     checked={knUseProxy}
                     onChange={(e) => setKnUseProxy(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-sky-400"
+                    className="h-3.5 w-3.5 rounded accent-blue-500"
                   />
                   <span>{t("subs.viaProxy")}</span>
                 </label>
@@ -367,7 +368,7 @@ export function DNSResolverScannerModal({
                   type="button"
                   disabled={updatingKN}
                   onClick={() => void handleUpdateKevinNet()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60 ${CORE_THEME.dnstunnel.buttonGradient}`}
                 >
                   <ArrowDownToLine className="h-3.5 w-3.5" />
                   {updatingKN ? t("core.installing") : t("dnsPools.updateKevinnet")}
@@ -590,7 +591,7 @@ export function DNSResolverScannerModal({
                   type="button"
                   disabled={scanning}
                   onClick={() => void handleStartScan()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${CORE_THEME.dnstunnel.buttonGradient}`}
                 >
                   <Play className="h-3.5 w-3.5" />
                   {scanning ? t("dnsScanner.scanning") : t("dnsScanner.startScan")}
@@ -663,7 +664,7 @@ export function DNSResolverScannerModal({
                                 <CheckCircle2 className="h-3 w-3" /> tunnel
                               </span>
                             ) : (
-                              <span className="text-sky-700 dark:text-sky-400">dns</span>
+                              <span className={CORE_THEME.dnstunnel.iconColor}>dns</span>
                             )}
                           </td>
                         </tr>

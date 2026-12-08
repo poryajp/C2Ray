@@ -3,26 +3,26 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   BarChart3,
-  Cpu,
-  Flame,
-  Globe2,
+  Check,
   KeyRound,
   Play,
   Radar,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
+  SlidersHorizontal,
   Square,
   Trash2,
   Upload,
 } from "lucide-react";
-import { motion } from "motion/react";
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { CoreIcon } from "../components/CoreIcons";
 import { FirefoxAccountManager } from "../components/FirefoxAccountManager";
 import { CountryFlag, FlagText } from "../components/FlagText";
 import { formatBytesPerSec } from "../components/StatusDock";
 import { useToast } from "../components/Toast";
 import * as api from "../lib/api";
+import { CORE_THEME, type CoreAccentId, type CoreId } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type {
   AetherKeyStatus,
@@ -54,6 +54,8 @@ interface CorePageProps {
   coreSpeedHistory: number[];
   aetherProgress: DownloadProgress | null;
   aetherSpeedHistory: number[];
+  psiphonProgress: DownloadProgress | null;
+  psiphonSpeedHistory: number[];
   hysteriaProgress: DownloadProgress | null;
   hysteriaSpeedHistory: number[];
   dnstunnelStatus: DNSTunnelStatus | null;
@@ -77,11 +79,12 @@ function DownloadProgressPanel({
   progress: DownloadProgress | null;
   speedHistory: number[];
   active: boolean;
-  variant: "core" | "geo" | "aether" | "psiphon" | "hysteria" | "dnstunnel" | "firefoxvpn";
+  variant: CoreAccentId;
 }) {
   const { t } = useI18n();
   if (!progress && !active) return null;
 
+  const theme = CORE_THEME[variant];
   const stage = progress?.stage ?? "resolving";
   const pct = Math.min(100, Math.max(0, progress?.percent ?? 0));
   const indeterminate =
@@ -95,17 +98,7 @@ function DownloadProgressPanel({
       ? "bg-emerald-500/15 text-[var(--status-success)]"
       : stage === "error"
         ? "bg-red-500/15 text-[var(--status-danger)]"
-        : variant === "geo"
-          ? "bg-emerald-500/12 text-[var(--status-success)]"
-          : variant === "aether"
-            ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
-            : variant === "hysteria"
-              ? "bg-amber-500/18 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
-              : variant === "firefoxvpn"
-                ? "bg-orange-500/15 text-orange-700 dark:text-orange-300"
-                : variant === "dnstunnel" || variant === "psiphon"
-                  ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                  : "bg-cyan-500/12 text-[var(--brand-primary)]";
+        : theme.badge;
 
   const maxSpeed = Math.max(1024, ...speedHistory);
   const speedPath =
@@ -118,18 +111,21 @@ function DownloadProgressPanel({
           })
           .join(" ")
       : "";
-  const strokeColor =
+
+  const ariaLabel =
     variant === "geo"
-      ? "var(--status-success)"
+      ? "GeoIP and GeoSite download progress"
       : variant === "aether"
-        ? "#a78bfa"
+        ? "Aether core download progress"
         : variant === "hysteria"
-          ? "#f59e0b"
+          ? "Hysteria 2 core download progress"
           : variant === "firefoxvpn"
-            ? "#f97316"
-            : variant === "dnstunnel" || variant === "psiphon"
-              ? "#38bdf8"
-              : "var(--brand-primary)";
+            ? "Firefox VPN core download progress"
+            : variant === "dnstunnel"
+              ? "DNS tunnel engine download progress"
+              : variant === "psiphon"
+                ? "Psiphon core download progress"
+                : "Xray-core download progress";
 
   return (
     <motion.div
@@ -156,24 +152,10 @@ function DownloadProgressPanel({
       </div>
 
       <progress
-        aria-label={
-          variant === "geo"
-            ? "GeoIP and GeoSite download progress"
-            : variant === "aether"
-              ? "Aether core download progress"
-              : variant === "hysteria"
-                ? "Hysteria 2 core download progress"
-                : variant === "firefoxvpn"
-                  ? "Firefox VPN core download progress"
-                  : variant === "dnstunnel"
-                    ? "DNS tunnel engine download progress"
-                    : variant === "psiphon"
-                      ? "Psiphon core download progress"
-                      : "Xray-core download progress"
-        }
+        aria-label={ariaLabel}
         value={indeterminate ? undefined : pct}
         max={100}
-        className={`c2ray-progress ${variant === "geo" ? "c2ray-progress-geo" : ""}`}
+        className={`c2ray-progress ${theme.progressClass}`}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
@@ -203,7 +185,7 @@ function DownloadProgressPanel({
             t("core.connecting")
           )}
         </span>
-        <span className="tabular-nums font-semibold text-[var(--brand-primary)]">
+        <span className={`tabular-nums font-semibold ${theme.iconColor}`}>
           {progress && progress.speed_bps > 0 && stage === "downloading"
             ? formatBytesPerSec(progress.speed_bps)
             : stage === "done"
@@ -230,7 +212,7 @@ function DownloadProgressPanel({
             <path
               d={speedPath}
               fill="none"
-              stroke={strokeColor}
+              stroke={theme.accentHex}
               strokeWidth="2"
               strokeLinecap="round"
             />
@@ -266,6 +248,8 @@ export function CorePage({
   coreSpeedHistory,
   aetherProgress,
   aetherSpeedHistory,
+  psiphonProgress,
+  psiphonSpeedHistory,
   hysteriaProgress,
   hysteriaSpeedHistory,
   dnstunnelStatus,
@@ -281,6 +265,10 @@ export function CorePage({
 }: CorePageProps) {
   const { pushToast } = useToast();
   const { t } = useI18n();
+
+  const [selectedCore, setSelectedCore] = useState<CoreId>("xray");
+  const [showDownloadOpts, setShowDownloadOpts] = useState(false);
+
   const [releases, setReleases] = useState<ReleaseInfo[]>([]);
   const [daily, setDaily] = useState<DailyTraffic[]>([]);
   const [selectedVer, setSelectedVer] = useState("latest");
@@ -312,13 +300,19 @@ export function CorePage({
   const [regECHDomain, setRegECHDomain] = useState("");
   const [registeringKeys, setRegisteringKeys] = useState(false);
 
+  // Psiphon core updater state
+  const [psiphonReleases, setPsiphonReleases] = useState<ReleaseInfo[]>([]);
+  const [psiphonVer, setPsiphonVer] = useState("latest");
+  const [loadingPsiphonReleases, setLoadingPsiphonReleases] = useState(false);
+  const [installingPsiphon, setInstallingPsiphon] = useState(false);
+  const [stoppingPsi, setStoppingPsi] = useState(false);
+
   // Hysteria 2 core updater state
   const [hyReleases, setHyReleases] = useState<ReleaseInfo[]>([]);
   const [hyVer, setHyVer] = useState("latest");
   const [loadingHyReleases, setLoadingHyReleases] = useState(false);
   const [installingHy, setInstallingHy] = useState(false);
   const [stoppingHy, setStoppingHy] = useState(false);
-  const [stoppingPsi, setStoppingPsi] = useState(false);
 
   // DNS Tunnel engines updater state
   const [dnsReleases, setDnsReleases] = useState<Record<string, ReleaseInfo[]>>({});
@@ -523,6 +517,21 @@ export function CorePage({
     }
   }
 
+  async function fetchPsiphonReleases(proxyFlag = useProxy) {
+    setLoadingPsiphonReleases(true);
+    try {
+      const res = await api.getPsiphonReleases(proxyFlag);
+      setPsiphonReleases(res.releases || []);
+      if (res.releases?.length) {
+        setPsiphonVer(res.releases[0].tag_name);
+      }
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setLoadingPsiphonReleases(false);
+    }
+  }
+
   async function fetchAetherKeys() {
     try {
       const res = await api.listAetherKeys();
@@ -550,6 +559,7 @@ export function CorePage({
   useEffect(() => {
     void fetchReleases(false);
     void fetchAetherReleases(false);
+    void fetchPsiphonReleases(false);
     void fetchHysteriaReleases(false);
     void fetchFirefoxVPNReleases(false);
     void fetchAetherKeys();
@@ -612,6 +622,58 @@ export function CorePage({
     }
   }
 
+  async function handleInstallPsiphon() {
+    setInstallingPsiphon(true);
+    try {
+      const res = await api.installPsiphon({
+        version: psiphonVer,
+        use_proxy: useProxy,
+        mirror_url: mirrorURL.trim(),
+      });
+      pushToast(
+        t("core.toastInstalledPsiphon", { version: res.core.version }),
+        "success",
+      );
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingPsiphon(false);
+    }
+  }
+
+  async function handleUploadPsiphon(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setInstallingPsiphon(true);
+    try {
+      const res = await api.uploadPsiphon(file);
+      pushToast(
+        t("core.toastUploadedPsiphon", { version: res.core.version }),
+        "success",
+      );
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingPsiphon(false);
+    }
+  }
+
+  async function handleStopPsiphon() {
+    setStoppingPsi(true);
+    try {
+      await api.stopPsiphon();
+      pushToast(t("core.toastStoppedPsiphon"), "info");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setStoppingPsi(false);
+    }
+  }
+
   async function handleInstallHysteria() {
     setInstallingHy(true);
     try {
@@ -661,19 +723,6 @@ export function CorePage({
       pushToast((err as Error).message, "error");
     } finally {
       setStoppingHy(false);
-    }
-  }
-
-  async function handleStopPsiphon() {
-    setStoppingPsi(true);
-    try {
-      await api.stopPsiphon();
-      pushToast(t("core.toastStoppedPsiphon"), "info");
-      onRefreshStatus();
-    } catch (err) {
-      pushToast((err as Error).message, "error");
-    } finally {
-      setStoppingPsi(false);
     }
   }
 
@@ -806,265 +855,403 @@ export function CorePage({
     ...daily.map((d) => d.uplink_bytes + d.downlink_bytes),
   );
 
+  // Derived DNS Tunnel engine availability
+  const dnsEngineIds: DNSTunnelEngineId[] = ["soar", "cottendns", "masterdns", "stormdns"];
+  const dnsReadyCount = dnsEngineIds.filter(
+    (id) => id === "soar" || Boolean(dnstunnelStatus?.engines?.[id]?.installed),
+  ).length;
+  const anyDnsInstalling = Object.values(dnsInstalling).some(Boolean);
+  const activeDnsProgressPct =
+    dnsEngineIds
+      .map((id) => dnstunnelProgress[id]?.percent)
+      .find((pct) => typeof pct === "number") ?? 0;
+
+  const hasDownloadOpts = useProxy || Boolean(mirrorURL.trim());
+
+  interface FleetCardMeta {
+    id: CoreId;
+    title: string;
+    subtitle: string;
+    installed: boolean;
+    running: boolean;
+    statusLabel: string;
+    statusTone: "running" | "ready" | "standby" | "warning" | "missing";
+    versionText: string;
+    contextInfo: ReactNode;
+    hasError: boolean;
+    isPrimary?: boolean;
+    downloading?: boolean;
+    downloadPct?: number;
+    quickAction?: ReactNode;
+  }
+
+  const fleetCards: FleetCardMeta[] = [
+    {
+      id: "xray",
+      title: t("core.xrayTitle"),
+      subtitle: t("core.xrayShortDesc"),
+      installed: Boolean(coreStatus?.installed),
+      running: Boolean(coreStatus?.running),
+      statusLabel: coreStatus?.running
+        ? t("common.running")
+        : coreStatus?.installed
+          ? t("common.stopped")
+          : t("common.missing"),
+      statusTone: coreStatus?.running
+        ? "running"
+        : coreStatus?.installed
+          ? "ready"
+          : "missing",
+      versionText: coreStatus?.installed ? `v${coreStatus.version}` : t("common.missing"),
+      contextInfo: coreStatus?.running ? (
+        coreStatus.active_remark ? (
+          <span className="inline-flex items-center gap-1 truncate">
+            <FlagText text={coreStatus.active_remark} />
+          </span>
+        ) : (
+          <span className="font-mono">PID {coreStatus.pid}</span>
+        )
+      ) : (
+        <span>
+          {formatBytesPerSec(coreStatus?.traffic.downlink_bps ?? 0)}
+        </span>
+      ),
+      hasError: Boolean(coreStatus?.last_error),
+      isPrimary: true,
+      downloading: installing || updatingGeo,
+      downloadPct: installing ? coreProgress?.percent : geoProgress?.percent,
+      quickAction: !coreStatus?.running ? (
+        <button
+          type="button"
+          disabled={busyAction || !coreStatus?.installed}
+          onClick={() => void handlePower("start")}
+          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--status-success)] ring-1 ring-emerald-500/30 transition-colors hover:bg-emerald-500/25 disabled:opacity-45"
+        >
+          <Play className="h-3 w-3" />
+          {t("core.startCore")}
+        </button>
+      ) : (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={() => void handlePower("restart")}
+            title={t("core.restart")}
+            aria-label={t("core.restart")}
+            className="inline-flex items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] p-1 text-[var(--text-primary)] transition-colors hover:border-cyan-500/40 disabled:opacity-45"
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            disabled={busyAction}
+            onClick={() => void handlePower("stop")}
+            className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2 py-1 text-[11px] font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 transition-colors hover:bg-red-500/25 disabled:opacity-45"
+          >
+            <Square className="h-3 w-3" />
+            {t("core.stop")}
+          </button>
+        </div>
+      ),
+    },
+    {
+      id: "aether",
+      title: t("core.aetherTitle"),
+      subtitle: t("core.aetherShortDesc"),
+      installed: Boolean(aetherStatus?.installed),
+      running: Boolean(aetherStatus?.running),
+      statusLabel: aetherStatus?.running
+        ? aetherStatus.stage || t("common.running")
+        : aetherStatus?.installed
+          ? t("common.ready")
+          : t("common.missing"),
+      statusTone: aetherStatus?.running
+        ? "running"
+        : aetherStatus?.installed
+          ? "ready"
+          : "missing",
+      versionText: aetherStatus?.installed ? `v${aetherStatus.version}` : t("common.missing"),
+      contextInfo: aetherStatus?.running ? (
+        <span className="inline-flex items-center gap-1.5 truncate">
+          {aetherStatus.exit_country && <CountryFlag code={aetherStatus.exit_country} />}
+          <span className="uppercase">{aetherStatus.protocol || "masque"}</span>
+          <span>· :{aetherStatus.listen_port || 1819}</span>
+        </span>
+      ) : (
+        <span className="tabular-nums">
+          {aetherKeys.filter((k) => k.exists).length}/{aetherKeys.length || 5} WARP
+        </span>
+      ),
+      hasError: Boolean(aetherStatus?.last_error),
+      downloading: installingAether,
+      downloadPct: aetherProgress?.percent,
+      quickAction: aetherStatus?.running ? (
+        <button
+          type="button"
+          disabled={stoppingAether}
+          onClick={() => void handleStopAether()}
+          className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 transition-colors hover:bg-red-500/25 disabled:opacity-45"
+        >
+          <Square className="h-3 w-3" />
+          {stoppingAether ? t("core.stopping") : t("core.stop")}
+        </button>
+      ) : undefined,
+    },
+    {
+      id: "psiphon",
+      title: t("core.psiphonTitle"),
+      subtitle: t("core.psiphonShortDesc"),
+      installed: Boolean(psiphonStatus?.installed),
+      running: Boolean(psiphonStatus?.running),
+      statusLabel: psiphonStatus?.running
+        ? psiphonStatus.stage || t("common.running")
+        : psiphonStatus?.installed
+          ? t("common.ready")
+          : t("common.missing"),
+      statusTone: psiphonStatus?.running
+        ? "running"
+        : psiphonStatus?.installed
+          ? "ready"
+          : "missing",
+      versionText: psiphonStatus?.installed ? psiphonStatus.version : t("common.missing"),
+      contextInfo: psiphonStatus?.running ? (
+        <span className="inline-flex items-center gap-1.5 truncate">
+          {psiphonStatus.egress_region && <CountryFlag code={psiphonStatus.egress_region} />}
+          <span className="uppercase">{psiphonStatus.mode || "bridge"}</span>
+          <span>· :{psiphonStatus.listen_port || 1821}</span>
+        </span>
+      ) : (
+        <span>SOCKS5 :1821</span>
+      ),
+      hasError: Boolean(psiphonStatus?.last_error),
+      downloading: installingPsiphon,
+      downloadPct: psiphonProgress?.percent,
+      quickAction: psiphonStatus?.running ? (
+        <button
+          type="button"
+          disabled={stoppingPsi}
+          onClick={() => void handleStopPsiphon()}
+          className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 transition-colors hover:bg-red-500/25 disabled:opacity-45"
+        >
+          <Square className="h-3 w-3" />
+          {stoppingPsi ? t("core.stopping") : t("core.stop")}
+        </button>
+      ) : undefined,
+    },
+    {
+      id: "hysteria",
+      title: t("core.hysteriaTitle"),
+      subtitle: t("core.hysteriaShortDesc"),
+      installed: Boolean(hysteriaStatus?.installed),
+      running: Boolean(hysteriaStatus?.running),
+      statusLabel: hysteriaStatus?.running
+        ? hysteriaStatus.stage || t("common.running")
+        : hysteriaStatus?.installed
+          ? t("common.ready")
+          : t("common.missing"),
+      statusTone: hysteriaStatus?.running
+        ? "running"
+        : hysteriaStatus?.installed
+          ? "ready"
+          : "missing",
+      versionText: hysteriaStatus?.installed ? `v${hysteriaStatus.version}` : t("common.missing"),
+      contextInfo: hysteriaStatus?.running ? (
+        <span className="truncate font-mono">
+          {hysteriaStatus.mode || "bridge"} · :{hysteriaStatus.listen_port || 1829}
+        </span>
+      ) : (
+        <span>QUIC · UDP</span>
+      ),
+      hasError: Boolean(hysteriaStatus?.last_error),
+      downloading: installingHy,
+      downloadPct: hysteriaProgress?.percent,
+      quickAction: hysteriaStatus?.running ? (
+        <button
+          type="button"
+          disabled={stoppingHy}
+          onClick={() => void handleStopHysteria()}
+          className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 transition-colors hover:bg-red-500/25 disabled:opacity-45"
+        >
+          <Square className="h-3 w-3" />
+          {stoppingHy ? t("core.stopping") : t("core.stop")}
+        </button>
+      ) : undefined,
+    },
+    {
+      id: "dnstunnel",
+      title: t("core.dnsEnginesTitle"),
+      subtitle: t("core.dnsShortDesc"),
+      installed: dnsReadyCount > 0,
+      running: Boolean(dnstunnelStatus?.running),
+      statusLabel: dnstunnelStatus?.running
+        ? `${dnstunnelStatus.active_engine || "DNS"} · ${dnstunnelStatus.readiness_pct ?? 0}%`
+        : t("core.enginesReadyCount", { ready: dnsReadyCount, total: 4 }),
+      statusTone: dnstunnelStatus?.running ? "running" : "ready",
+      versionText: t("core.enginesReadyCount", { ready: dnsReadyCount, total: 4 }),
+      contextInfo: dnstunnelStatus?.running ? (
+        <span className="truncate font-mono">
+          :{dnstunnelStatus.listen_port || 1839} · {dnstunnelStatus.healthy_paths}/
+          {dnstunnelStatus.total_paths}
+        </span>
+      ) : (
+        <span>Soar + 3</span>
+      ),
+      hasError: Boolean(dnstunnelStatus?.last_error),
+      downloading: anyDnsInstalling,
+      downloadPct: activeDnsProgressPct,
+      quickAction: dnstunnelStatus?.running ? (
+        <button
+          type="button"
+          disabled={stoppingDNS}
+          onClick={() => void handleStopDNSTunnel()}
+          className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 transition-colors hover:bg-red-500/25 disabled:opacity-45"
+        >
+          <Square className="h-3 w-3" />
+          {t("core.stop")}
+        </button>
+      ) : undefined,
+    },
+    {
+      id: "firefoxvpn",
+      title: t("firefoxvpn.coreTitle"),
+      subtitle: t("core.firefoxvpnShortDesc"),
+      installed: Boolean(firefoxvpnStatus?.installed),
+      running: Boolean(firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only),
+      statusLabel: firefoxvpnStatus?.running
+        ? firefoxvpnStatus.daemon_only
+          ? t("firefoxvpn.phaseDaemonStandby")
+          : firefoxvpnStatus.sleeping
+            ? t("firefoxvpn.phaseSleeping")
+            : firefoxvpnStatus.phase || t("common.running")
+        : firefoxvpnStatus?.installed
+          ? t("common.ready")
+          : t("common.missing"),
+      statusTone: firefoxvpnStatus?.running
+        ? firefoxvpnStatus.phase === "error"
+          ? "warning"
+          : firefoxvpnStatus.daemon_only
+            ? "standby"
+            : firefoxvpnStatus.sleeping || firefoxvpnStatus.phase === "idle"
+              ? "warning"
+              : "running"
+        : firefoxvpnStatus?.installed
+          ? "ready"
+          : "missing",
+      versionText: firefoxvpnStatus?.installed
+        ? `v${firefoxvpnStatus.version || "unknown"}`
+        : t("common.missing"),
+      contextInfo: firefoxvpnStatus?.running ? (
+        <span className="inline-flex items-center gap-1.5 truncate">
+          {firefoxvpnStatus.country_code && (
+            <CountryFlag code={firefoxvpnStatus.country_code} />
+          )}
+          <span className="truncate">
+            {firefoxvpnStatus.country_name ||
+              firefoxvpnStatus.selection_name ||
+              `:${firefoxvpnStatus.listen_port || 1849}`}
+          </span>
+        </span>
+      ) : firefoxvpnStatus?.installed ? (
+        <span className="tabular-nums">
+          {firefoxvpnStatus.accounts_ready}/{firefoxvpnStatus.accounts_total}{" "}
+          {t("firefoxvpn.accountsReadyShort")}
+        </span>
+      ) : (
+        <span>Mozilla VPN</span>
+      ),
+      hasError: Boolean(firefoxvpnStatus?.last_error),
+      downloading: installingFF,
+      downloadPct: firefoxvpnProgress?.percent,
+      quickAction: firefoxvpnStatus?.running ? (
+        <button
+          type="button"
+          disabled={stoppingFF}
+          onClick={() => void handleStopFirefoxVPN()}
+          className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 transition-colors hover:bg-red-500/25 disabled:opacity-45"
+        >
+          <Square className="h-3 w-3" />
+          {stoppingFF ? t("core.stopping") : t("core.stop")}
+        </button>
+      ) : undefined,
+    },
+  ];
+
+  const installedCount = fleetCards.filter((c) => c.installed).length;
+  const activeCount = fleetCards.filter((c) => c.running).length;
+  const activeTheme = CORE_THEME[selectedCore];
+
+  function fleetStatusPillClass(tone: FleetCardMeta["statusTone"], coreThemeBadge: string): string {
+    switch (tone) {
+      case "running":
+        return "bg-emerald-500/15 text-[var(--status-success)] ring-1 ring-emerald-500/25";
+      case "warning":
+        return "bg-amber-500/18 text-amber-800 ring-1 ring-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300";
+      case "standby":
+        return coreThemeBadge;
+      case "ready":
+        return "bg-[var(--bg-muted)] text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)]";
+      case "missing":
+        return "bg-slate-500/12 text-[var(--text-muted)] ring-1 ring-[var(--border-subtle)]";
+    }
+  }
+
   return (
     <div className="space-y-5">
-      {/* Live Runtime Card */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass-elevated rounded-3xl p-6"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div
-              className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
-                coreStatus?.running
-                  ? "bg-emerald-500/15 text-[var(--status-success)] ring-emerald-500/30"
-                  : "bg-cyan-500/12 text-[var(--brand-primary)] ring-cyan-500/25"
-              }`}
-            >
-              <Cpu className="h-6 w-6" />
+      {/* Layer 1: Compact Hub Header & Shared Download Settings */}
+      <section className="glass-surface rounded-3xl p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)] sm:text-xl">
+                {t("core.hubTitle")}
+              </h1>
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                {t("core.fleetInstalled", { installed: installedCount, total: fleetCards.length })}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                  activeCount > 0
+                    ? "bg-emerald-500/15 text-[var(--status-success)] ring-1 ring-emerald-500/25"
+                    : "bg-[var(--bg-muted)] text-[var(--text-muted)]"
+                }`}
+              >
+                {t("core.fleetActive", { active: activeCount })}
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  {t("core.xrayTitle")}
-                </h1>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                    coreStatus?.running
-                      ? "bg-emerald-500/15 text-[var(--status-success)]"
-                      : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {coreStatus?.running ? t("common.running") : t("common.stopped")}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {coreStatus?.installed ? (
-                  <>
-                    {t("core.installedVer", { version: coreStatus.version })}
-                    {coreStatus.pid ? (
-                      <>
-                        {" "}
-                        · <bdi dir="ltr">PID {coreStatus.pid}</bdi>
-                      </>
-                    ) : null}
-                    {coreStatus.active_remark ? (
-                      <>
-                        {" "}
-                        · {t("core.activePrefix")}{" "}
-                        <FlagText text={coreStatus.active_remark} />
-                      </>
-                    ) : null}
-                  </>
-                ) : (
-                  t("core.noXrayBinary")
-                )}
-              </p>
-            </div>
+            <p className="text-xs text-[var(--text-secondary)]">{t("core.hubSubtitle")}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!coreStatus?.running ? (
-              <button
-                type="button"
-                disabled={busyAction || !coreStatus?.installed}
-                onClick={() => void handlePower("start")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-50"
-              >
-                <Play className="h-3.5 w-3.5" />
-                {t("core.startCore")}
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => void handlePower("restart")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-cyan-500/40"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  {t("core.restart")}
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => void handlePower("stop")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                  {t("core.stop")}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">
-              {t("core.liveUpload")}
-            </div>
-            <div className="mt-1 tabular-nums text-lg font-bold text-[var(--brand-primary)]">
-              {formatBytesPerSec(coreStatus?.traffic.uplink_bps ?? 0)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">
-              {t("core.liveDownload")}
-            </div>
-            <div className="mt-1 tabular-nums text-lg font-bold text-[var(--status-success)]">
-              {formatBytesPerSec(coreStatus?.traffic.downlink_bps ?? 0)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">
-              {t("core.sessionUploaded")}
-            </div>
-            <div className="mt-1 tabular-nums text-lg font-bold text-[var(--text-primary)]">
-              {formatBytes(coreStatus?.traffic.total_uplink ?? 0)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">
-              {t("core.sessionDownloaded")}
-            </div>
-            <div className="mt-1 tabular-nums text-lg font-bold text-[var(--text-primary)]">
-              {formatBytes(coreStatus?.traffic.total_downlink ?? 0)}
-            </div>
-          </div>
-        </div>
-
-        {/* Live Sparkline & Daily History */}
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-4">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                <Activity className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
-                {t("core.liveThroughput")}
-              </span>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                {t("core.throughputLegend")}
-              </span>
-            </div>
-            <svg viewBox="0 0 300 76" className="h-20 w-full overflow-visible">
-              <line
-                x1="0"
-                y1="70"
-                x2="300"
-                y2="70"
-                stroke="var(--border-subtle)"
-                strokeWidth="1"
-              />
-              {samples.length >= 2 && (
-                <>
-                  <path
-                    d={sparkPath((s) => s.downlink_bps)}
-                    fill="none"
-                    stroke="var(--status-success)"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d={sparkPath((s) => s.uplink_bps)}
-                    fill="none"
-                    stroke="var(--brand-primary)"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                </>
-              )}
-            </svg>
-          </div>
-
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-4">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                <BarChart3 className="h-3.5 w-3.5 text-[var(--brand-secondary)]" />
-                {t("core.dailyTraffic")}
-              </span>
-            </div>
-            {daily.length === 0 ? (
-              <div className="flex h-20 items-center justify-center text-xs text-[var(--text-muted)]">
-                {t("core.noDailyTraffic")}
-              </div>
-            ) : (
-              <div className="flex h-20 items-end gap-1.5 pt-2">
-                {daily.map((d) => {
-                  const total = d.uplink_bytes + d.downlink_bytes;
-                  const hPct = Math.max(8, Math.round((total / maxDaily) * 100));
-                  return (
-                    <div
-                      key={d.day}
-                      title={`${d.day}: ${formatBytes(total)}`}
-                      className="flex flex-1 flex-col items-center gap-1"
-                    >
-                      <div
-                        className="w-full rounded-t-md bg-gradient-to-t from-cyan-500/70 to-indigo-500/80"
-                        style={{ height: `${hPct}%` }}
-                      />
-                      <span className="text-[9px] tabular-nums text-[var(--text-muted)]">
-                        {d.day.slice(8)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {coreStatus?.last_error && (
-          <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
-            {coreStatus.last_error}
-          </div>
-        )}
-      </motion.section>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        {/* Core Updater */}
-        <section className="glass-surface space-y-4 rounded-3xl p-6">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                {t("core.updateInstallXray")}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {t("core.xrayReleaseDesc")}
-              </p>
-            </div>
             <button
               type="button"
-              disabled={loadingReleases}
-              onClick={() => void fetchReleases(useProxy)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-expanded={showDownloadOpts}
+              onClick={() => setShowDownloadOpts((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                showDownloadOpts || hasDownloadOpts
+                  ? "border-cyan-500/45 bg-cyan-500/12 text-[var(--brand-primary)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingReleases ? "animate-spin" : ""}`}
-              />
-              {t("common.refresh")}
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{t("core.downloadOptions")}</span>
+              {hasDownloadOpts && (
+                <span className="h-1.5 w-1.5 rounded-full bg-cyan-500" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onRefreshStatus}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{t("common.refresh")}</span>
             </button>
           </div>
+        </div>
 
-          <div className="space-y-3">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              {t("core.releaseVersion")}
-              <select
-                value={selectedVer}
-                onChange={(e) => setSelectedVer(e.target.value)}
-                className="c2ray-input mt-1.5"
-              >
-                <option value="latest">{t("core.latestStable")}</option>
-                {releases.map((r) => (
-                  <option key={r.tag_name} value={r.tag_name}>
-                    {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
-                    {formatBytes(r.asset_size)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
+        {showDownloadOpts && (
+          <div className="mt-4 grid gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2">
             <label className="block text-xs font-medium text-[var(--text-secondary)]">
               {t("core.mirrorPrefix")}
               <input
@@ -1072,1381 +1259,1989 @@ export function CorePage({
                 value={mirrorURL}
                 onChange={(e) => setMirrorURL(e.target.value)}
                 placeholder="e.g. https://ghproxy.net/"
-                className="c2ray-input mt-1.5"
+                className="c2ray-input mt-1.5 font-mono text-xs"
               />
             </label>
 
-            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[var(--text-secondary)]">
-              <input
-                type="checkbox"
-                checked={useProxy}
-                onChange={(e) => setUseProxy(e.target.checked)}
-              />
-              <span>{t("core.routeViaProxy")}</span>
-            </label>
-          </div>
-
-          <DownloadProgressPanel
-            progress={coreProgress}
-            speedHistory={coreSpeedHistory}
-            active={installing}
-            variant="core"
-          />
-
-          <div className="flex flex-wrap gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={installing}
-              onClick={() => void handleInstall()}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
-            >
-              <ArrowDownToLine className="h-4 w-4" />
-              {installing ? t("core.installing") : t("core.downloadInstall")}
-            </button>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-cyan-500/40">
-              <Upload className="h-4 w-4 text-[var(--brand-primary)]" />
-              <span>{t("core.uploadZip")}</span>
-              <input
-                type="file"
-                accept=".zip,.exe,application/zip,application/octet-stream"
-                onChange={handleUpload}
-                className="sr-only"
-              />
-            </label>
-          </div>
-        </section>
-
-        {/* Geo Assets Panel */}
-        <section className="glass-surface space-y-4 rounded-3xl p-6">
-          <div className="flex items-center gap-2.5">
-            <Globe2 className="h-5 w-5 text-[var(--status-success)]" />
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                {t("core.geoTitle")}
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {t("core.sourceLabel")}{" "}
-                <bdi dir="ltr" className="font-medium">
-                  {geoSource}
-                </bdi>
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-4 py-3 text-xs">
-              <div>
-                <div className="font-semibold text-[var(--text-primary)]">
-                  geoip.dat
-                </div>
-                <div className="text-[var(--text-muted)]">
-                  {geoStatus?.geoip.exists
-                    ? t("core.updatedAt", {
-                        date: geoStatus.geoip.updated_at
-                          ? new Date(geoStatus.geoip.updated_at).toLocaleString()
-                          : "",
-                      })
-                    : t("core.notDownloaded")}
-                </div>
-              </div>
-              <span className="tabular-nums font-semibold text-[var(--text-primary)]">
-                {geoStatus?.geoip.exists
-                  ? formatBytes(geoStatus.geoip.size)
-                  : t("common.missing")}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-4 py-3 text-xs">
-              <div>
-                <div className="font-semibold text-[var(--text-primary)]">
-                  geosite.dat
-                </div>
-                <div className="text-[var(--text-muted)]">
-                  {geoStatus?.geosite.exists
-                    ? t("core.updatedAt", {
-                        date: geoStatus.geosite.updated_at
-                          ? new Date(geoStatus.geosite.updated_at).toLocaleString()
-                          : "",
-                      })
-                    : t("core.notDownloaded")}
-                </div>
-              </div>
-              <span className="tabular-nums font-semibold text-[var(--text-primary)]">
-                {geoStatus?.geosite.exists
-                  ? formatBytes(geoStatus.geosite.size)
-                  : t("common.missing")}
-              </span>
-            </div>
-          </div>
-
-          <DownloadProgressPanel
-            progress={geoProgress}
-            speedHistory={geoSpeedHistory}
-            active={updatingGeo}
-            variant="geo"
-          />
-
-          <button
-            type="button"
-            disabled={updatingGeo}
-            onClick={() => void handleGeoUpdate()}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
-          >
-            <RefreshCw className={`h-4 w-4 ${updatingGeo ? "animate-spin" : ""}`} />
-            {updatingGeo ? t("core.updatingGeo") : t("core.updateGeo")}
-          </button>
-        </section>
-      </div>
-
-      {/* Aether Companion Core (WARP / MASQUE) Runtime + Updater + WARP Identities */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass-elevated space-y-5 rounded-3xl p-6"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div
-              className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
-                aetherStatus?.running
-                  ? "bg-violet-500/18 text-violet-700 ring-violet-500/35 dark:text-violet-400"
-                  : "bg-indigo-500/12 text-[var(--brand-secondary)] ring-indigo-500/25"
-              }`}
-            >
-              <ShieldCheck className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  {t("core.aetherTitle")}
-                </h2>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
-                    aetherStatus?.running
-                      ? "bg-emerald-500/15 text-[var(--status-success)]"
-                      : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {aetherStatus?.running
-                    ? aetherStatus.stage || t("common.running")
-                    : t("common.idle")}
-                </span>
-                {aetherStatus?.running && aetherStatus.protocol && (
-                  <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-violet-700 dark:text-violet-300">
-                    {aetherStatus.protocol}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {aetherStatus?.installed ? (
-                  <>
-                    {t("core.installedVer", { version: aetherStatus.version })}
-                    {aetherStatus.running
-                      ? ` · PID ${aetherStatus.pid} · Local SOCKS 127.0.0.1:${aetherStatus.listen_port || 1819}`
-                      : t("core.aetherReady")}
-                  </>
-                ) : (
-                  t("core.aetherNotInstalled")
-                )}
-              </p>
-            </div>
-          </div>
-
-          {aetherStatus?.running && (
-            <button
-              type="button"
-              disabled={stoppingAether}
-              onClick={() => void handleStopAether()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
-            >
-              <Square className="h-3.5 w-3.5" />
-              {stoppingAether ? t("core.stopping") : t("core.stopAether")}
-            </button>
-          )}
-        </div>
-
-        {aetherStatus?.running && (
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.activeProfile")}
-              </div>
-              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
-                {aetherStatus.active_remark ? (
-                  <FlagText text={aetherStatus.active_remark} />
-                ) : (
-                  "—"
-                )}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.resolvedEndpoint")}
-              </div>
-              <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
-                {aetherStatus.endpoint || t("core.autoScanning")}
-                {aetherStatus.inner_endpoint
-                  ? ` → ${aetherStatus.inner_endpoint}`
-                  : ""}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.exitLocation")}
-              </div>
-              <div className="mt-1 inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                {aetherStatus.exit_country ? (
-                  <>
-                    <CountryFlag code={aetherStatus.exit_country} />
-                    <span>{aetherStatus.exit_country}</span>
-                  </>
-                ) : (
-                  <span className="text-[var(--text-muted)]">{t("common.auto")}</span>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {aetherStatus?.last_error && (
-          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
-            {aetherStatus.last_error}
-          </div>
-        )}
-
-        {/* Bundled Psiphon (psiphon-tunnel-core) runtime status inside Aether */}
-        <div className="space-y-3 rounded-2xl border border-sky-500/25 bg-sky-500/5 p-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/25 dark:text-sky-400">
-                <Globe2 className="h-4.5 w-4.5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {t("core.psiphonBundledTitle")}
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                      psiphonStatus?.running
-                        ? "bg-emerald-500/15 text-[var(--status-success)]"
-                        : psiphonStatus?.installed
-                          ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                          : "bg-slate-500/15 text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {psiphonStatus?.running
-                      ? psiphonStatus.stage || t("common.running")
-                      : psiphonStatus?.installed
-                        ? t("common.ready")
-                        : t("common.missing")}
-                  </span>
-                  {psiphonStatus?.running && psiphonStatus.mode && (
-                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">
-                      {psiphonStatus.mode}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                  {psiphonStatus?.installed ? (
-                    <>
-                      {t("core.installedVer", { version: psiphonStatus.version })}
-                      {psiphonStatus.running
-                        ? ` · PID ${psiphonStatus.pid} · SOCKS5 :${psiphonStatus.listen_port || 1821}`
-                        : t("core.psiphonReady")}
-                    </>
-                  ) : (
-                    t("core.psiphonBundledDesc")
-                  )}
-                </p>
-              </div>
-            </div>
-
-            {psiphonStatus?.running && (
-              <button
-                type="button"
-                disabled={stoppingPsi}
-                onClick={() => void handleStopPsiphon()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
-              >
-                <Square className="h-3 w-3" />
-                {stoppingPsi ? t("core.stopping") : t("core.stopPsiphon")}
-              </button>
-            )}
-          </div>
-
-          {psiphonStatus?.running && (
-            <div className="space-y-2.5 pt-1">
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
-                  <div className="text-[10px] font-medium text-[var(--text-muted)]">
-                    {t("core.activeProfile")}
-                  </div>
-                  <div className="mt-0.5 truncate font-semibold text-[var(--text-primary)]">
-                    {psiphonStatus.active_remark ? (
-                      <FlagText text={psiphonStatus.active_remark} />
-                    ) : (
-                      "—"
-                    )}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
-                  <div className="text-[10px] font-medium text-[var(--text-muted)]">
-                    {t("core.psiphonServer")}
-                  </div>
-                  <div className="mt-0.5 truncate font-mono font-semibold text-[var(--text-primary)]">
-                    {psiphonStatus.connected_server || "—"}
-                    {psiphonStatus.tunnel_protocol ? ` (${psiphonStatus.tunnel_protocol})` : ""}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
-                  <div className="text-[10px] font-medium text-[var(--text-muted)]">
-                    {t("core.psiphonRegion")}
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                    {psiphonStatus.egress_region ? (
-                      <>
-                        <CountryFlag code={psiphonStatus.egress_region} />
-                        <span>{psiphonStatus.egress_region}</span>
-                      </>
-                    ) : (
-                      <span>{t("common.auto")}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {(psiphonStatus.available_regions?.length ?? 0) > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3 py-2">
-                  <span className="mr-1 text-[10px] font-medium text-[var(--text-muted)]">
-                    {t("psi.liveRegions")}:
-                  </span>
-                  {psiphonStatus.available_regions!.map((cc) => (
-                    <span
-                      key={cc}
-                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)]"
-                    >
-                      <CountryFlag code={cc} className="h-2.5 w-3.5" />
-                      <span>{cc}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {psiphonStatus?.last_error && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-[var(--status-danger)]">
-              {psiphonStatus.last_error}
-            </div>
-          )}
-        </div>
-
-        <div className="grid gap-5 lg:grid-cols-2">
-          {/* Aether Binary Updater */}
-          <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  {t("core.updateInstallAether")}
-                </h3>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {t("core.aetherReleaseDesc")}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={loadingAetherReleases}
-                onClick={() => void fetchAetherReleases(useProxy)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loadingAetherReleases ? "animate-spin" : ""}`}
-                />
-                {t("common.refresh")}
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                {t("core.aetherReleaseVersion")}
-                <select
-                  value={aetherVer}
-                  onChange={(e) => setAetherVer(e.target.value)}
-                  className="c2ray-input mt-1.5"
-                >
-                  <option value="latest">{t("core.latestStable")}</option>
-                  {aetherReleases.map((r) => (
-                    <option key={r.tag_name} value={r.tag_name}>
-                      {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
-                      {formatBytes(r.asset_size)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {t("core.aetherReuseMirror")}
-              </p>
-            </div>
-
-            <DownloadProgressPanel
-              progress={aetherProgress}
-              speedHistory={aetherSpeedHistory}
-              active={installingAether}
-              variant="aether"
-            />
-
-            <div className="flex flex-wrap gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={installingAether}
-                onClick={() => void handleInstallAether()}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
-              >
-                <ArrowDownToLine className="h-4 w-4" />
-                {installingAether
-                  ? t("core.installing")
-                  : t("core.downloadInstallAether")}
-              </button>
-
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-violet-500/40">
-                <Upload className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-                <span>{t("core.uploadAether")}</span>
-                <input
-                  type="file"
-                  accept=".zip,.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
-                  onChange={handleUploadAether}
-                  className="sr-only"
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* Persistent WARP Keys & Identities Manager */}
-          <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-                <div>
-                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    {t("core.warpKeysTitle")}
-                  </h3>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {t("core.warpKeysDesc")}{" "}
-                    <code className="font-mono">data/aether/</code>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void fetchAetherKeys()}
-                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <RefreshCw className="h-3 w-3" />
-                {t("common.refresh")}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {aetherKeys.map((k) => (
-                <div
-                  key={k.file}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {k.label}
-                      </span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase ${
-                          k.exists
-                            ? "bg-emerald-500/15 text-[var(--status-success)]"
-                            : "bg-slate-500/15 text-[var(--text-muted)]"
-                        }`}
-                      >
-                        {k.exists ? t("common.ready") : t("common.missing")}
-                      </span>
-                    </div>
-                    <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
-                      {k.exists
-                        ? `${k.device_id ? `id:${k.device_id.slice(0, 12)}… ` : ""}${k.ipv4 || ""}${k.ipv6 ? ` · ${k.ipv6}` : ""}`
-                        : k.file}
-                    </div>
-                  </div>
-                  {k.exists && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteKey(k.file)}
-                      aria-label={`Delete ${k.label}`}
-                      title={`${t("common.delete")} ${k.file}`}
-                      className="shrink-0 rounded-lg border border-red-500/20 bg-red-500/10 p-1.5 text-[var(--status-danger)] hover:bg-red-500/20"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <form
-              onSubmit={handleRegisterKeys}
-              className="space-y-3 border-t border-[var(--border-subtle)] pt-3"
-            >
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("core.regScope")}
-                  <select
-                    value={regKind}
-                    onChange={(e) => setRegKind(e.target.value)}
-                    className="c2ray-input mt-1 text-xs"
-                  >
-                    <option value="all">{t("core.regAll")}</option>
-                    <option value="masque">{t("core.regMasque")}</option>
-                    <option value="wg">{t("core.regWg")}</option>
-                    <option value="gool">{t("core.regGool")}</option>
-                    <option value="gool-classic">{t("core.regGoolClassic")}</option>
-                    <option value="mim">{t("core.regMim")}</option>
-                  </select>
-                </label>
-
-                <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("core.tlsFingerprint")}
-                  <select
-                    value={regFingerprint}
-                    onChange={(e) => setRegFingerprint(e.target.value)}
-                    className="c2ray-input mt-1 text-xs"
-                  >
-                    <option value="chrome">Chrome</option>
-                    <option value="chrome-120">Chrome 120</option>
-                    <option value="firefox">Firefox</option>
-                    <option value="semi-python">Semi-Python</option>
-                    <option value="go">Go</option>
-                  </select>
-                </label>
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <div className="flex flex-col justify-end gap-2">
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs text-[var(--text-primary)]">
                 <input
                   type="checkbox"
-                  checked={regUseProxy}
-                  onChange={(e) => setRegUseProxy(e.target.checked)}
+                  checked={useProxy}
+                  onChange={(e) => setUseProxy(e.target.checked)}
                 />
-                <span>{t("core.routeWarpProxy")}</span>
+                <span>{t("core.routeViaProxy")}</span>
               </label>
-
-              <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 p-3 text-xs">
-                <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
-                  {t("core.advancedWarpOptions")}
-                </summary>
-                <div className="mt-3 space-y-2.5">
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <label className="block text-[11px] text-[var(--text-secondary)]">
-                      {t("core.apiAddress")}
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={regAPIAddr}
-                        onChange={(e) => setRegAPIAddr(e.target.value)}
-                        placeholder="162.159.192.1:443"
-                        className="c2ray-input mt-1 py-1 font-mono text-xs"
-                      />
-                    </label>
-                    <label className="block text-[11px] text-[var(--text-secondary)]">
-                      {t("core.apiSni")}
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={regAPISNI}
-                        onChange={(e) => setRegAPISNI(e.target.value)}
-                        placeholder="api.cloudflareclient.com"
-                        className="c2ray-input mt-1 py-1 font-mono text-xs"
-                      />
-                    </label>
-                    <label className="block text-[11px] text-[var(--text-secondary)]">
-                      {t("core.apiHost")}
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={regAPIHost}
-                        onChange={(e) => setRegAPIHost(e.target.value)}
-                        placeholder="api.cloudflareclient.com"
-                        className="c2ray-input mt-1 py-1 font-mono text-xs"
-                      />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-4">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={regFragment}
-                        onChange={(e) => setRegFragment(e.target.checked)}
-                      />
-                      <span>{t("core.tlsFragment")}</span>
-                    </label>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={regECH}
-                        onChange={(e) => setRegECH(e.target.checked)}
-                      />
-                      <span>{t("core.echLabel")}</span>
-                    </label>
-                  </div>
-                  {regFragment && (
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={regFragSize}
-                        onChange={(e) => setRegFragSize(e.target.value)}
-                        placeholder={t("core.fragSizePlaceholder")}
-                        className="c2ray-input py-1 font-mono text-xs"
-                      />
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={regFragDelay}
-                        onChange={(e) => setRegFragDelay(e.target.value)}
-                        placeholder={t("core.fragDelayPlaceholder")}
-                        className="c2ray-input py-1 font-mono text-xs"
-                      />
-                    </div>
-                  )}
-                  {regECH && (
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={regECHDNS}
-                        onChange={(e) => setRegECHDNS(e.target.value)}
-                        placeholder={t("core.echDnsPlaceholder")}
-                        className="c2ray-input py-1 font-mono text-xs"
-                      />
-                      <input
-                        type="text"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={regECHDomain}
-                        onChange={(e) => setRegECHDomain(e.target.value)}
-                        placeholder={t("core.echDomainPlaceholder")}
-                        className="c2ray-input py-1 font-mono text-xs"
-                      />
-                    </div>
-                  )}
-                </div>
-              </details>
-
-              <button
-                type="submit"
-                disabled={registeringKeys || !aetherStatus?.installed}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-50"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                {registeringKeys
-                  ? t("core.registeringKeys")
-                  : t("core.registerKeysBtn")}
-              </button>
-            </form>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {t("core.downloadOptionsDesc")}
+              </p>
+            </div>
           </div>
-        </div>
-      </motion.section>
+        )}
+      </section>
 
-      {/* Hysteria 2 Core (Standalone / Bridge) Runtime + Updater */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass-elevated space-y-5 rounded-3xl p-6"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div
-              className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
-                hysteriaStatus?.running
-                  ? "bg-amber-500/18 text-amber-700 ring-amber-500/35 dark:text-amber-400"
-                  : "bg-amber-500/12 text-amber-700 ring-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/20"
+      {/* Layer 2: 3x2 Core Fleet Grid */}
+      <section aria-label="Installed core engines" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+        {fleetCards.map((card) => {
+          const theme = CORE_THEME[card.id];
+          const isSelected = selectedCore === card.id;
+          return (
+            <article
+              key={card.id}
+              data-selected={isSelected ? "true" : undefined}
+              className={`core-fleet-card glass-surface group flex flex-col justify-between overflow-hidden rounded-2xl border ${
+                isSelected
+                  ? theme.selectedCard
+                  : `border-[var(--border-subtle)] opacity-85 hover:opacity-100 ${theme.hoverBorder}`
               }`}
             >
-              <Cpu className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  {t("core.hysteriaTitle")}
-                </h2>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
-                    hysteriaStatus?.running
-                      ? "bg-emerald-500/15 text-[var(--status-success)]"
-                      : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {hysteriaStatus?.running
-                    ? hysteriaStatus.stage || t("common.running")
-                    : t("common.idle")}
-                </span>
-                {hysteriaStatus?.running && hysteriaStatus.mode && (
-                  <span className="rounded-full bg-amber-500/18 px-2.5 py-0.5 text-[11px] font-bold uppercase text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                    {hysteriaStatus.mode}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {hysteriaStatus?.installed ? (
-                  <>
-                    {t("core.installedVer", { version: hysteriaStatus.version })}
-                    {hysteriaStatus.running
-                      ? ` · PID ${hysteriaStatus.pid} · SOCKS5 :${hysteriaStatus.listen_port || 1829}`
-                      : t("core.hysteriaReady")}
-                  </>
-                ) : (
-                  t("core.hysteriaNotInstalled")
-                )}
-              </p>
-            </div>
-          </div>
-
-          {hysteriaStatus?.running && (
-            <button
-              type="button"
-              disabled={stoppingHy}
-              onClick={() => void handleStopHysteria()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
-            >
-              <Square className="h-3.5 w-3.5" />
-              {stoppingHy ? t("core.stopping") : t("core.stopHysteria")}
-            </button>
-          )}
-        </div>
-
-        {hysteriaStatus?.running && (
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.activeProfile")}
-              </div>
-              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
-                {hysteriaStatus.active_remark ? (
-                  <FlagText text={hysteriaStatus.active_remark} />
-                ) : (
-                  "—"
-                )}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.hysteriaServer")}
-              </div>
-              <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
-                {hysteriaStatus.server || "—"}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.hysteriaUdp")}
-              </div>
-              <div className="mt-1 font-semibold text-[var(--text-primary)]">
-                {hysteriaStatus.udp_enabled ? t("common.enabled") : "—"}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {hysteriaStatus?.last_error && (
-          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
-            {hysteriaStatus.last_error}
-          </div>
-        )}
-
-        <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                {t("core.updateInstallHysteria")}
-              </h3>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {t("core.hysteriaReleaseDesc")}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={loadingHyReleases}
-              onClick={() => void fetchHysteriaReleases(useProxy)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingHyReleases ? "animate-spin" : ""}`}
-              />
-              {t("common.refresh")}
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              {t("core.hysteriaReleaseVersion")}
-              <select
-                value={hyVer}
-                onChange={(e) => setHyVer(e.target.value)}
-                className="c2ray-input mt-1.5"
-              >
-                <option value="latest">{t("core.latestStable")}</option>
-                {hyReleases.map((r) => (
-                  <option key={r.tag_name} value={r.tag_name}>
-                    {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
-                    {formatBytes(r.asset_size)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              {t("core.aetherReuseMirror")}
-            </p>
-          </div>
-
-          <DownloadProgressPanel
-            progress={hysteriaProgress}
-            speedHistory={hysteriaSpeedHistory}
-            active={installingHy}
-            variant="hysteria"
-          />
-
-          <div className="flex flex-wrap gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={installingHy}
-              onClick={() => void handleInstallHysteria()}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
-            >
-              <ArrowDownToLine className="h-4 w-4" />
-              {installingHy
-                ? t("core.installing")
-                : t("core.downloadInstallHysteria")}
-            </button>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-amber-500/40">
-              <Upload className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-              <span>{t("core.uploadHysteria")}</span>
-              <input
-                type="file"
-                accept=".zip,.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
-                onChange={handleUploadHysteria}
-                className="sr-only"
-              />
-            </label>
-          </div>
-        </div>
-      </motion.section>
-
-      {/* DNS Tunnel Engines */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.25 }}
-        className="glass-surface space-y-4 rounded-2xl p-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              {t("core.dnsEnginesTitle")}
-            </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              {t("core.dnsEnginesDesc")}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenDNSScanner({ tab: "scanner" })}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/12 px-3 py-1.5 text-xs font-semibold text-sky-700 transition-colors hover:bg-sky-500/20 dark:border-sky-500/35 dark:bg-sky-500/10 dark:text-sky-400"
-            >
-              <Radar className="h-3.5 w-3.5" />
-              {t("dnsScanner.toolbarBtn")}
-            </button>
-            {dnstunnelStatus?.running && (
-              <button
-                type="button"
-                disabled={stoppingDNS}
-                onClick={() => void handleStopDNSTunnel()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/12 px-3 py-1.5 text-xs font-semibold text-[var(--status-danger)] hover:bg-red-500/20"
-              >
-                <Square className="h-3.5 w-3.5" />
-                {t("core.stop")}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-2">
-          {(
-            [
-              { id: "soar", name: "Soar", sub: t("core.dnsSoarSub"), native: true },
-              { id: "cottendns", name: "CottenDNS / CottenMax", sub: t("core.dnsCottenSub"), native: false },
-              { id: "masterdns", name: "MasterDNS", sub: t("core.dnsMasterSub"), native: false },
-              { id: "stormdns", name: "StormDNS", sub: t("core.dnsStormSub"), native: false },
-            ] as const
-          ).map((item) => {
-            const info = dnstunnelStatus?.engines?.[item.id];
-            const isActive = dnstunnelStatus?.running && dnstunnelStatus.active_engine === item.id;
-            const relList = dnsReleases[item.id] || [];
-            const isBusy = Boolean(dnsInstalling[item.id]);
-            const isLoadingRels = Boolean(dnsLoadingReleases[item.id]);
-            const prog = dnstunnelProgress[item.id] ?? null;
-            const spdHist = dnstunnelSpeedHistory[item.id] || [];
-
-            return (
+              {isSelected && (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -top-10 -right-10 h-28 w-28 rounded-full opacity-20 blur-2xl ${theme.dot}`}
+                />
+              )}
               <div
-                key={item.id}
-                className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-4"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-[var(--text-primary)]">
-                        {item.name}
-                      </span>
-                      {item.native ? (
-                        <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">
-                          {t("core.dnsNativeBadge")}
-                        </span>
-                      ) : info?.installed ? (
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--status-success)]">
-                          {info.version || t("core.installedVer", { version: "" })}
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-amber-500/18 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                          {t("core.notInstalled")}
-                        </span>
-                      )}
-                      {isActive && (
-                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--status-success)]">
-                          {t("core.running")} · {dnstunnelStatus?.readiness_pct ?? 0}%
-                        </span>
-                      )}
+                className={`w-full transition-opacity duration-150 ${
+                  isSelected
+                    ? `h-1.5 ${theme.topBar}`
+                    : `h-1 opacity-45 group-hover:opacity-100 ${theme.topBar}`
+                }`}
+                aria-hidden="true"
+              />
+
+              <div className="flex flex-1 flex-col justify-between gap-3.5 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                        isSelected ? theme.iconBoxActive : theme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name={card.id} className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCore(card.id)}
+                            aria-pressed={isSelected}
+                            className="core-card-select text-left"
+                          >
+                            {card.title}
+                          </button>
+                        </h2>
+                        {card.isPrimary && (
+                          <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${theme.badge}`}>
+                            {t("core.primaryBadge")}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
+                        {card.subtitle}
+                      </p>
                     </div>
                   </div>
-                  <p className="text-xs text-[var(--text-muted)]">{item.sub}</p>
-                  {item.native && info?.version && (
-                    <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                      {info.version}
-                    </p>
-                  )}
+
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${fleetStatusPillClass(
+                        card.statusTone,
+                        theme.badge,
+                      )}`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          card.statusTone === "running"
+                            ? "bg-emerald-500"
+                            : card.statusTone === "warning"
+                              ? "bg-amber-500"
+                              : card.statusTone === "standby"
+                                ? theme.dot
+                                : "bg-current opacity-50"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="max-w-[110px] truncate">{card.statusLabel}</span>
+                    </span>
+                    {card.hasError && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                        {t("core.hasError")}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                {!item.native && (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        aria-label={`${item.name} release`}
-                        value={dnsSelectedVer[item.id] || "latest"}
-                        onChange={(e) =>
-                          setDnsSelectedVer((prev) => ({ ...prev, [item.id]: e.target.value }))
-                        }
-                        className="c2ray-select min-w-[140px] flex-1 text-xs"
+                {card.downloading && (
+                  <div
+                    className={`flex items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${theme.badge}`}
+                  >
+                    <span>
+                      {t("core.downloadingPct", {
+                        pct: Math.round(card.downloadPct ?? 0),
+                      })}
+                    </span>
+                    <span className="tabular-nums">{Math.round(card.downloadPct ?? 0)}%</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
+                  <div className="flex min-w-0 items-center gap-2 text-[var(--text-secondary)]">
+                    <span className="shrink-0 font-mono font-semibold text-[var(--text-primary)]">
+                      {card.versionText}
+                    </span>
+                    <span className="text-[var(--text-muted)]" aria-hidden="true">
+                      ·
+                    </span>
+                    <div className="min-w-0 truncate text-[var(--text-muted)]">
+                      {card.contextInfo}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {card.quickAction}
+                    {isSelected && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${theme.buttonGradient}`}
                       >
-                        <option value="latest">{t("core.latestRelease")}</option>
-                        {relList.map((r) => (
-                          <option key={r.tag_name} value={r.tag_name}>
-                            {r.tag_name} ({formatBytes(r.asset_size)})
-                          </option>
-                        ))}
-                      </select>
+                        <Check className="h-2.5 w-2.5" />
+                        {t("core.selectedBadge")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+
+      {/* Layer 3: Focused Core Workspace */}
+      <AnimatePresence mode="wait">
+        <motion.section
+          key={selectedCore}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
+          style={{ borderColor: `${activeTheme.accentHex}55` }}
+          className="glass-elevated overflow-hidden rounded-3xl border"
+        >
+          <div className={`h-1.5 w-full ${activeTheme.topBar}`} aria-hidden="true" />
+
+          <div className="space-y-5 p-6">
+            {/* ==================== XRAY WORKSPACE ==================== */}
+            {selectedCore === "xray" && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                        coreStatus?.running ? activeTheme.iconBoxActive : activeTheme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name="xray" className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {t("core.xrayTitle")}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                            coreStatus?.running
+                              ? "bg-emerald-500/15 text-[var(--status-success)]"
+                              : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {coreStatus?.running ? t("common.running") : t("common.stopped")}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {coreStatus?.installed ? (
+                          <>
+                            {t("core.installedVer", { version: coreStatus.version })}
+                            {coreStatus.pid ? (
+                              <>
+                                {" "}
+                                · <bdi dir="ltr">PID {coreStatus.pid}</bdi>
+                              </>
+                            ) : null}
+                            {coreStatus.active_remark ? (
+                              <>
+                                {" "}
+                                · {t("core.activePrefix")}{" "}
+                                <FlagText text={coreStatus.active_remark} />
+                              </>
+                            ) : null}
+                          </>
+                        ) : (
+                          t("core.noXrayBinary")
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!coreStatus?.running ? (
                       <button
                         type="button"
-                        disabled={isLoadingRels}
-                        onClick={() => void fetchDNSTunnelReleases(item.id, useProxy)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                        disabled={busyAction || !coreStatus?.installed}
+                        onClick={() => void handlePower("start")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-50"
                       >
-                        <RefreshCw className={`h-3.5 w-3.5 ${isLoadingRels ? "animate-spin" : ""}`} />
+                        <Play className="h-3.5 w-3.5" />
+                        {t("core.startCore")}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handlePower("restart")}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-cyan-500/40"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {t("core.restart")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handlePower("stop")}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25"
+                        >
+                          <Square className="h-3.5 w-3.5" />
+                          {t("core.stop")}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
+                    <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                      {t("core.liveUpload")}
+                    </div>
+                    <div className={`mt-1 tabular-nums text-lg font-bold ${activeTheme.iconColor}`}>
+                      {formatBytesPerSec(coreStatus?.traffic.uplink_bps ?? 0)}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
+                    <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                      {t("core.liveDownload")}
+                    </div>
+                    <div className="mt-1 tabular-nums text-lg font-bold text-[var(--status-success)]">
+                      {formatBytesPerSec(coreStatus?.traffic.downlink_bps ?? 0)}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
+                    <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                      {t("core.sessionUploaded")}
+                    </div>
+                    <div className="mt-1 tabular-nums text-lg font-bold text-[var(--text-primary)]">
+                      {formatBytes(coreStatus?.traffic.total_uplink ?? 0)}
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5">
+                    <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                      {t("core.sessionDownloaded")}
+                    </div>
+                    <div className="mt-1 tabular-nums text-lg font-bold text-[var(--text-primary)]">
+                      {formatBytes(coreStatus?.traffic.total_downlink ?? 0)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Sparkline & Daily History */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-4">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                        <Activity className={`h-3.5 w-3.5 ${activeTheme.iconColor}`} />
+                        {t("core.liveThroughput")}
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        {t("core.throughputLegend")}
+                      </span>
+                    </div>
+                    <svg viewBox="0 0 300 76" className="h-20 w-full overflow-visible">
+                      <line
+                        x1="0"
+                        y1="70"
+                        x2="300"
+                        y2="70"
+                        stroke="var(--border-subtle)"
+                        strokeWidth="1"
+                      />
+                      {samples.length >= 2 && (
+                        <>
+                          <path
+                            d={sparkPath((s) => s.downlink_bps)}
+                            fill="none"
+                            stroke="var(--status-success)"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                          <path
+                            d={sparkPath((s) => s.uplink_bps)}
+                            fill="none"
+                            stroke={activeTheme.accentHex}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                        </>
+                      )}
+                    </svg>
+                  </div>
+
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-4">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                        <BarChart3 className="h-3.5 w-3.5 text-[var(--brand-secondary)]" />
+                        {t("core.dailyTraffic")}
+                      </span>
+                    </div>
+                    {daily.length === 0 ? (
+                      <div className="flex h-20 items-center justify-center text-xs text-[var(--text-muted)]">
+                        {t("core.noDailyTraffic")}
+                      </div>
+                    ) : (
+                      <div className="flex h-20 items-end gap-1.5 pt-2">
+                        {daily.map((d) => {
+                          const total = d.uplink_bytes + d.downlink_bytes;
+                          const hPct = Math.max(8, Math.round((total / maxDaily) * 100));
+                          return (
+                            <div
+                              key={d.day}
+                              title={`${d.day}: ${formatBytes(total)}`}
+                              className="flex flex-1 flex-col items-center gap-1"
+                            >
+                              <div
+                                className="w-full rounded-t-md bg-gradient-to-t from-cyan-500/70 to-sky-400/80"
+                                style={{ height: `${hPct}%` }}
+                              />
+                              <span className="text-[9px] tabular-nums text-[var(--text-muted)]">
+                                {d.day.slice(8)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {coreStatus?.last_error && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+                    {coreStatus.last_error}
+                  </div>
+                )}
+
+                <div className="grid gap-5 lg:grid-cols-2">
+                  {/* Xray Core Updater */}
+                  <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {t("core.updateInstallXray")}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {t("core.xrayReleaseDesc")}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loadingReleases}
+                        onClick={() => void fetchReleases(useProxy)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${loadingReleases ? "animate-spin" : ""}`}
+                        />
                         {t("common.refresh")}
                       </button>
                     </div>
 
+                    <div className="space-y-3">
+                      <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                        {t("core.releaseVersion")}
+                        <select
+                          value={selectedVer}
+                          onChange={(e) => setSelectedVer(e.target.value)}
+                          className="c2ray-input mt-1.5"
+                        >
+                          <option value="latest">{t("core.latestStable")}</option>
+                          {releases.map((r) => (
+                            <option key={r.tag_name} value={r.tag_name}>
+                              {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                              {formatBytes(r.asset_size)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {t("core.aetherReuseMirror")}
+                      </p>
+                    </div>
+
                     <DownloadProgressPanel
-                      progress={prog}
-                      speedHistory={spdHist}
-                      active={isBusy}
-                      variant="dnstunnel"
+                      progress={coreProgress}
+                      speedHistory={coreSpeedHistory}
+                      active={installing}
+                      variant="xray"
                     />
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-2.5 pt-1">
                       <button
                         type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleInstallDNSTunnel(item.id)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
+                        disabled={installing}
+                        onClick={() => void handleInstall()}
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${activeTheme.buttonGradient}`}
                       >
-                        <ArrowDownToLine className="h-3.5 w-3.5" />
-                        {isBusy ? t("core.installing") : t("core.installOrUpdate")}
+                        <ArrowDownToLine className="h-4 w-4" />
+                        {installing ? t("core.installing") : t("core.downloadInstall")}
                       </button>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-sky-500/40">
-                        <Upload className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                        <span>{t("core.uploadBinary")}</span>
+
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-cyan-500/40">
+                        <Upload className={`h-4 w-4 ${activeTheme.iconColor}`} />
+                        <span>{t("core.uploadZip")}</span>
                         <input
                           type="file"
-                          accept=".zip,.tar.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
-                          onChange={(e) => void handleUploadDNSTunnel(item.id, e)}
+                          accept=".zip,.exe,application/zip,application/octet-stream"
+                          onChange={handleUpload}
                           className="sr-only"
                         />
                       </label>
                     </div>
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </motion.section>
 
-      {/* Firefox VPN (arman-vpn-core) Runtime + Updater + Accounts */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="glass-elevated space-y-5 rounded-3xl p-6"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div
-              className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
-                firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only
-                  ? "bg-orange-500/18 text-orange-700 ring-orange-500/35 dark:text-orange-400"
-                  : "bg-orange-500/12 text-orange-700 ring-orange-500/25 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20"
-              }`}
-            >
-              <Flame className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                  {t("firefoxvpn.coreTitle")}
-                </h2>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
-                    firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only
-                      ? firefoxvpnStatus.phase === "error"
-                        ? "bg-red-500/15 text-[var(--status-danger)]"
-                        : firefoxvpnStatus.sleeping || firefoxvpnStatus.phase === "idle"
-                          ? "bg-amber-500/18 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
-                          : "bg-emerald-500/15 text-[var(--status-success)]"
-                      : firefoxvpnStatus?.running && firefoxvpnStatus?.daemon_only
-                        ? "bg-cyan-500/15 text-[var(--brand-primary)]"
-                        : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {firefoxvpnStatus?.running
-                    ? firefoxvpnStatus.daemon_only
-                      ? t("firefoxvpn.phaseDaemonStandby")
-                      : firefoxvpnStatus.sleeping
-                        ? t("firefoxvpn.phaseSleeping")
-                        : firefoxvpnStatus.phase || t("common.running")
-                    : t("common.idle")}
-                </span>
-                {firefoxvpnStatus?.warp_active && (
-                  <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-violet-700 dark:text-violet-300">
-                    {firefoxvpnStatus.warp_only ? "WARP Only" : "WARP"}
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                {firefoxvpnStatus?.installed ? (
-                  <>
-                    {t("core.installedVer", { version: firefoxvpnStatus.version || "unknown" })}
-                    {firefoxvpnStatus.running
-                      ? ` · PID ${firefoxvpnStatus.pid} · SOCKS5 :${firefoxvpnStatus.listen_port || 1849} · API :${firefoxvpnStatus.api_port || 1850}`
-                      : ` · ${t("firefoxvpn.readyHint")}`}
-                  </>
-                ) : (
-                  t("firefoxvpn.notInstalledHint")
-                )}
-              </p>
-            </div>
-          </div>
+                  {/* Geo Assets Panel */}
+                  <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${CORE_THEME.geo.iconBox}`}>
+                        <CoreIcon name="geo" className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {t("core.geoTitle")}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {t("core.sourceLabel")}{" "}
+                          <bdi dir="ltr" className="font-medium">
+                            {geoSource}
+                          </bdi>
+                        </p>
+                      </div>
+                    </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {firefoxvpnStatus?.installed && (
-              <button
-                type="button"
-                disabled={testingFF}
-                onClick={() => void handleTestFirefoxVPNConnection()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-orange-500/40 bg-orange-500/12 px-3.5 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-500/20 disabled:opacity-50 dark:border-orange-500/35 dark:bg-orange-500/10 dark:text-orange-300"
-              >
-                <Activity className={`h-3.5 w-3.5 ${testingFF ? "animate-spin" : ""}`} />
-                {testingFF ? t("firefoxvpn.testingConnection") : t("firefoxvpn.testConnection")}
-              </button>
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-4 py-3 text-xs">
+                        <div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            geoip.dat
+                          </div>
+                          <div className="text-[var(--text-muted)]">
+                            {geoStatus?.geoip.exists
+                              ? t("core.updatedAt", {
+                                  date: geoStatus.geoip.updated_at
+                                    ? new Date(geoStatus.geoip.updated_at).toLocaleString()
+                                    : "",
+                                })
+                              : t("core.notDownloaded")}
+                          </div>
+                        </div>
+                        <span className="tabular-nums font-semibold text-[var(--text-primary)]">
+                          {geoStatus?.geoip.exists
+                            ? formatBytes(geoStatus.geoip.size)
+                            : t("common.missing")}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-4 py-3 text-xs">
+                        <div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            geosite.dat
+                          </div>
+                          <div className="text-[var(--text-muted)]">
+                            {geoStatus?.geosite.exists
+                              ? t("core.updatedAt", {
+                                  date: geoStatus.geosite.updated_at
+                                    ? new Date(geoStatus.geosite.updated_at).toLocaleString()
+                                    : "",
+                                })
+                              : t("core.notDownloaded")}
+                          </div>
+                        </div>
+                        <span className="tabular-nums font-semibold text-[var(--text-primary)]">
+                          {geoStatus?.geosite.exists
+                            ? formatBytes(geoStatus.geosite.size)
+                            : t("common.missing")}
+                        </span>
+                      </div>
+                    </div>
+
+                    <DownloadProgressPanel
+                      progress={geoProgress}
+                      speedHistory={geoSpeedHistory}
+                      active={updatingGeo}
+                      variant="geo"
+                    />
+
+                    <button
+                      type="button"
+                      disabled={updatingGeo}
+                      onClick={() => void handleGeoUpdate()}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${CORE_THEME.geo.buttonGradient}`}
+                    >
+                      <RefreshCw className={`h-4 w-4 ${updatingGeo ? "animate-spin" : ""}`} />
+                      {updatingGeo ? t("core.updatingGeo") : t("core.updateGeo")}
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
-            {firefoxvpnStatus?.running && (
-              <button
-                type="button"
-                disabled={stoppingFF}
-                onClick={() => void handleStopFirefoxVPN()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
-              >
-                <Square className="h-3.5 w-3.5" />
-                {stoppingFF ? t("core.stopping") : t("firefoxvpn.stopCore")}
-              </button>
+
+            {/* ==================== AETHER WORKSPACE ==================== */}
+            {selectedCore === "aether" && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                        aetherStatus?.running ? activeTheme.iconBoxActive : activeTheme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name="aether" className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {t("core.aetherTitle")}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                            aetherStatus?.running
+                              ? "bg-emerald-500/15 text-[var(--status-success)]"
+                              : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {aetherStatus?.running
+                            ? aetherStatus.stage || t("common.running")
+                            : t("common.idle")}
+                        </span>
+                        {aetherStatus?.running && aetherStatus.protocol && (
+                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${activeTheme.badge}`}>
+                            {aetherStatus.protocol}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {aetherStatus?.installed ? (
+                          <>
+                            {t("core.installedVer", { version: aetherStatus.version })}
+                            {aetherStatus.running
+                              ? ` · PID ${aetherStatus.pid} · Local SOCKS 127.0.0.1:${aetherStatus.listen_port || 1819}`
+                              : t("core.aetherReady")}
+                          </>
+                        ) : (
+                          t("core.aetherNotInstalled")
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {aetherStatus?.running && (
+                    <button
+                      type="button"
+                      disabled={stoppingAether}
+                      onClick={() => void handleStopAether()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      {stoppingAether ? t("core.stopping") : t("core.stopAether")}
+                    </button>
+                  )}
+                </div>
+
+                {aetherStatus?.running && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.activeProfile")}
+                      </div>
+                      <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                        {aetherStatus.active_remark ? (
+                          <FlagText text={aetherStatus.active_remark} />
+                        ) : (
+                          "—"
+                        )}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.resolvedEndpoint")}
+                      </div>
+                      <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
+                        {aetherStatus.endpoint || t("core.autoScanning")}
+                        {aetherStatus.inner_endpoint
+                          ? ` → ${aetherStatus.inner_endpoint}`
+                          : ""}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.exitLocation")}
+                      </div>
+                      <div className="mt-1 inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                        {aetherStatus.exit_country ? (
+                          <>
+                            <CountryFlag code={aetherStatus.exit_country} />
+                            <span>{aetherStatus.exit_country}</span>
+                          </>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">{t("common.auto")}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {aetherStatus?.last_error && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+                    {aetherStatus.last_error}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-pink-500/25 bg-pink-500/5 px-4 py-2.5 text-xs">
+                  <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <CoreIcon name="psiphon" className={`h-4 w-4 shrink-0 ${CORE_THEME.psiphon.iconColor}`} />
+                    <span>{t("core.aetherBundledPsiphonNote")}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCore("psiphon")}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${CORE_THEME.psiphon.outlineButton}`}
+                  >
+                    {t("core.managePsiphonLink")}
+                  </button>
+                </div>
+
+                <div className="grid gap-5 lg:grid-cols-2">
+                  {/* Aether Binary Updater */}
+                  <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {t("core.updateInstallAether")}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {t("core.aetherReleaseDesc")}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loadingAetherReleases}
+                        onClick={() => void fetchAetherReleases(useProxy)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${loadingAetherReleases ? "animate-spin" : ""}`}
+                        />
+                        {t("common.refresh")}
+                      </button>
+                    </div>
+
+                    <div className="space-y-3">
+                      <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                        {t("core.aetherReleaseVersion")}
+                        <select
+                          value={aetherVer}
+                          onChange={(e) => setAetherVer(e.target.value)}
+                          className="c2ray-input mt-1.5"
+                        >
+                          <option value="latest">{t("core.latestStable")}</option>
+                          {aetherReleases.map((r) => (
+                            <option key={r.tag_name} value={r.tag_name}>
+                              {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                              {formatBytes(r.asset_size)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {t("core.aetherReuseMirror")}
+                      </p>
+                    </div>
+
+                    <DownloadProgressPanel
+                      progress={aetherProgress}
+                      speedHistory={aetherSpeedHistory}
+                      active={installingAether}
+                      variant="aether"
+                    />
+
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={installingAether}
+                        onClick={() => void handleInstallAether()}
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${activeTheme.buttonGradient}`}
+                      >
+                        <ArrowDownToLine className="h-4 w-4" />
+                        {installingAether
+                          ? t("core.installing")
+                          : t("core.downloadInstallAether")}
+                      </button>
+
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-violet-500/40">
+                        <Upload className={`h-4 w-4 ${activeTheme.iconColor}`} />
+                        <span>{t("core.uploadAether")}</span>
+                        <input
+                          type="file"
+                          accept=".zip,.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                          onChange={handleUploadAether}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Persistent WARP Keys & Identities Manager */}
+                  <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <KeyRound className={`h-4 w-4 ${activeTheme.iconColor}`} />
+                        <div>
+                          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                            {t("core.warpKeysTitle")}
+                          </h3>
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            {t("core.warpKeysDesc")}{" "}
+                            <code className="font-mono">data/aether/</code>
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void fetchAetherKeys()}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        {t("common.refresh")}
+                      </button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {aetherKeys.map((k) => (
+                        <div
+                          key={k.file}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-[var(--text-primary)]">
+                                {k.label}
+                              </span>
+                              <span
+                                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                  k.exists
+                                    ? "bg-emerald-500/15 text-[var(--status-success)]"
+                                    : "bg-slate-500/15 text-[var(--text-muted)]"
+                                }`}
+                              >
+                                {k.exists ? t("common.ready") : t("common.missing")}
+                              </span>
+                            </div>
+                            <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
+                              {k.exists
+                                ? `${k.device_id ? `id:${k.device_id.slice(0, 12)}… ` : ""}${k.ipv4 || ""}${k.ipv6 ? ` · ${k.ipv6}` : ""}`
+                                : k.file}
+                            </div>
+                          </div>
+                          {k.exists && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteKey(k.file)}
+                              aria-label={`Delete ${k.label}`}
+                              title={`${t("common.delete")} ${k.file}`}
+                              className="shrink-0 rounded-lg border border-red-500/20 bg-red-500/10 p-1.5 text-[var(--status-danger)] hover:bg-red-500/20"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <form
+                      onSubmit={handleRegisterKeys}
+                      className="space-y-3 border-t border-[var(--border-subtle)] pt-3"
+                    >
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                          {t("core.regScope")}
+                          <select
+                            value={regKind}
+                            onChange={(e) => setRegKind(e.target.value)}
+                            className="c2ray-input mt-1 text-xs"
+                          >
+                            <option value="all">{t("core.regAll")}</option>
+                            <option value="masque">{t("core.regMasque")}</option>
+                            <option value="wg">{t("core.regWg")}</option>
+                            <option value="gool">{t("core.regGool")}</option>
+                            <option value="gool-classic">{t("core.regGoolClassic")}</option>
+                            <option value="mim">{t("core.regMim")}</option>
+                          </select>
+                        </label>
+
+                        <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                          {t("core.tlsFingerprint")}
+                          <select
+                            value={regFingerprint}
+                            onChange={(e) => setRegFingerprint(e.target.value)}
+                            className="c2ray-input mt-1 text-xs"
+                          >
+                            <option value="chrome">Chrome</option>
+                            <option value="chrome-120">Chrome 120</option>
+                            <option value="firefox">Firefox</option>
+                            <option value="semi-python">Semi-Python</option>
+                            <option value="go">Go</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
+                        <input
+                          type="checkbox"
+                          checked={regUseProxy}
+                          onChange={(e) => setRegUseProxy(e.target.checked)}
+                        />
+                        <span>{t("core.routeWarpProxy")}</span>
+                      </label>
+
+                      <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 p-3 text-xs">
+                        <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">
+                          {t("core.advancedWarpOptions")}
+                        </summary>
+                        <div className="mt-3 space-y-2.5">
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            <label className="block text-[11px] text-[var(--text-secondary)]">
+                              {t("core.apiAddress")}
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                value={regAPIAddr}
+                                onChange={(e) => setRegAPIAddr(e.target.value)}
+                                placeholder="162.159.192.1:443"
+                                className="c2ray-input mt-1 py-1 font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block text-[11px] text-[var(--text-secondary)]">
+                              {t("core.apiSni")}
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                value={regAPISNI}
+                                onChange={(e) => setRegAPISNI(e.target.value)}
+                                placeholder="api.cloudflareclient.com"
+                                className="c2ray-input mt-1 py-1 font-mono text-xs"
+                              />
+                            </label>
+                            <label className="block text-[11px] text-[var(--text-secondary)]">
+                              {t("core.apiHost")}
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                value={regAPIHost}
+                                onChange={(e) => setRegAPIHost(e.target.value)}
+                                placeholder="api.cloudflareclient.com"
+                                className="c2ray-input mt-1 py-1 font-mono text-xs"
+                              />
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4">
+                            <label className="inline-flex cursor-pointer items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={regFragment}
+                                onChange={(e) => setRegFragment(e.target.checked)}
+                              />
+                              <span>{t("core.tlsFragment")}</span>
+                            </label>
+                            <label className="inline-flex cursor-pointer items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={regECH}
+                                onChange={(e) => setRegECH(e.target.checked)}
+                              />
+                              <span>{t("core.echLabel")}</span>
+                            </label>
+                          </div>
+                          {regFragment && (
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                value={regFragSize}
+                                onChange={(e) => setRegFragSize(e.target.value)}
+                                placeholder={t("core.fragSizePlaceholder")}
+                                className="c2ray-input py-1 font-mono text-xs"
+                              />
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                value={regFragDelay}
+                                onChange={(e) => setRegFragDelay(e.target.value)}
+                                placeholder={t("core.fragDelayPlaceholder")}
+                                className="c2ray-input py-1 font-mono text-xs"
+                              />
+                            </div>
+                          )}
+                          {regECH && (
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                value={regECHDNS}
+                                onChange={(e) => setRegECHDNS(e.target.value)}
+                                placeholder={t("core.echDnsPlaceholder")}
+                                className="c2ray-input py-1 font-mono text-xs"
+                              />
+                              <input
+                                type="text"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                value={regECHDomain}
+                                onChange={(e) => setRegECHDomain(e.target.value)}
+                                placeholder={t("core.echDomainPlaceholder")}
+                                className="c2ray-input py-1 font-mono text-xs"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </details>
+
+                      <button
+                        type="submit"
+                        disabled={registeringKeys || !aetherStatus?.installed}
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50 ${activeTheme.buttonGradient}`}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        {registeringKeys
+                          ? t("core.registeringKeys")
+                          : t("core.registerKeysBtn")}
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              </>
             )}
-          </div>
-        </div>
 
-        {/* Runtime Grid */}
-        {firefoxvpnStatus?.running && (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("core.activeProfile")}
-              </div>
-              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
-                {firefoxvpnStatus.active_remark ? (
-                  <FlagText text={firefoxvpnStatus.active_remark} />
-                ) : (
-                  "—"
-                )}
-              </div>
-            </div>
+            {/* ==================== PSIPHON WORKSPACE ==================== */}
+            {selectedCore === "psiphon" && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                        psiphonStatus?.running ? activeTheme.iconBoxActive : activeTheme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name="psiphon" className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {t("core.psiphonBundledTitle")}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                            psiphonStatus?.running
+                              ? "bg-emerald-500/15 text-[var(--status-success)]"
+                              : psiphonStatus?.installed
+                                ? activeTheme.badge
+                                : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {psiphonStatus?.running
+                            ? psiphonStatus.stage || t("common.running")
+                            : psiphonStatus?.installed
+                              ? t("common.ready")
+                              : t("common.missing")}
+                        </span>
+                        {psiphonStatus?.running && psiphonStatus.mode && (
+                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${activeTheme.badge}`}>
+                            {psiphonStatus.mode}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {psiphonStatus?.installed ? (
+                          <>
+                            {t("core.installedVer", { version: psiphonStatus.version })}
+                            {psiphonStatus.running
+                              ? ` · PID ${psiphonStatus.pid} · SOCKS5 :${psiphonStatus.listen_port || 1821}`
+                              : t("core.psiphonReady")}
+                          </>
+                        ) : (
+                          t("core.psiphonNotInstalled")
+                        )}
+                      </p>
+                    </div>
+                  </div>
 
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("firefoxvpn.exitLocation")}
-              </div>
-              <div className="mt-1 flex items-center gap-1.5 truncate font-semibold text-[var(--text-primary)]">
-                {firefoxvpnStatus.country_code && (
-                  <CountryFlag code={firefoxvpnStatus.country_code} />
-                )}
-                <span className="truncate">
-                  {firefoxvpnStatus.country_name || firefoxvpnStatus.selection_name || firefoxvpnStatus.selection || "—"}
-                  {firefoxvpnStatus.city_name ? ` · ${firefoxvpnStatus.city_name}` : ""}
-                </span>
-                {firefoxvpnStatus.transport && (
-                  <span className="rounded bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-orange-700 dark:text-orange-300">
-                    {firefoxvpnStatus.transport}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("firefoxvpn.activeAccount")}
-              </div>
-              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
-                <bdi dir="ltr">{firefoxvpnStatus.active_account_email || "—"}</bdi>
-              </div>
-              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
-                {firefoxvpnStatus.accounts_ready}/{firefoxvpnStatus.accounts_total} {t("firefoxvpn.accountsReadyShort")}
-                {!firefoxvpnStatus.active_account_unlimited &&
-                  typeof firefoxvpnStatus.active_account_used_pct === "number" &&
-                  firefoxvpnStatus.active_account_limit_bytes
-                  ? ` · ${firefoxvpnStatus.active_account_used_pct.toFixed(0)}%`
-                  : ""}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
-              <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                {t("firefoxvpn.exitIPs")}
-              </div>
-              <div className="mt-1 truncate font-mono text-[11px] font-semibold text-[var(--text-primary)]">
-                {firefoxvpnStatus.exit_ipv4 || firefoxvpnStatus.exit_ipv6 || "—"}
-              </div>
-              {firefoxvpnStatus.exit_network && (
-                <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
-                  {firefoxvpnStatus.exit_network}
+                  {psiphonStatus?.running && (
+                    <button
+                      type="button"
+                      disabled={stoppingPsi}
+                      onClick={() => void handleStopPsiphon()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      {stoppingPsi ? t("core.stopping") : t("core.stopPsiphon")}
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
-        )}
 
-        {/* Warnings: Exit Mismatch, Errors, Refused Port Notices */}
-        {firefoxvpnStatus?.last_error && (
-          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
-            {firefoxvpnStatus.last_error}
-          </div>
-        )}
-        {firefoxvpnStatus?.exit_mismatch && (
-          <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              {t("firefoxvpn.exitMismatchWarn", {
-                chosen:
-                  firefoxvpnStatus.exit_mismatch.chosen_country_name ||
-                  firefoxvpnStatus.exit_mismatch.chosen_country_code,
-                actual:
-                  firefoxvpnStatus.exit_mismatch.exit_country_name ||
-                  firefoxvpnStatus.exit_mismatch.exit_country_code,
-              })}
-            </span>
-          </div>
-        )}
-        {(firefoxvpnStatus?.notices || []).map((notice, idx) => (
-          <div
-            key={`${notice.kind}-${idx}`}
-            className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div className="min-w-0">
-              <div className="font-semibold">
-                {notice.kind} ({notice.count}×): {notice.detail}
-              </div>
-              {notice.hosts && notice.hosts.length > 0 && (
-                <div className="mt-0.5 truncate font-mono text-[11px] opacity-90">
-                  {notice.hosts.join(", ")}
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
+                {psiphonStatus?.running && (
+                  <div className="space-y-3">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                        <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                          {t("core.activeProfile")}
+                        </div>
+                        <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                          {psiphonStatus.active_remark ? (
+                            <FlagText text={psiphonStatus.active_remark} />
+                          ) : (
+                            "—"
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                        <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                          {t("core.psiphonServer")}
+                        </div>
+                        <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
+                          {psiphonStatus.connected_server || "—"}
+                          {psiphonStatus.tunnel_protocol
+                            ? ` (${psiphonStatus.tunnel_protocol})`
+                            : ""}
+                        </div>
+                      </div>
+                      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                        <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                          {t("core.psiphonRegion")}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                          {psiphonStatus.egress_region ? (
+                            <>
+                              <CountryFlag code={psiphonStatus.egress_region} />
+                              <span>{psiphonStatus.egress_region}</span>
+                            </>
+                          ) : (
+                            <span>{t("common.auto")}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
 
-        {/* Connection Test Result */}
-        {(ffConnTest || firefoxvpnStatus?.last_test) && (() => {
-          const ct = ffConnTest || firefoxvpnStatus?.last_test;
-          if (!ct) return null;
-          return (
-            <div
-              className={`rounded-2xl border p-3.5 text-xs ${
-                ct.ok
-                  ? "border-emerald-500/30 bg-emerald-500/5"
-                  : "border-red-500/30 bg-red-500/5"
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                  <span>{ct.ok ? t("firefoxvpn.connTestOK") : t("firefoxvpn.connTestFailed")}</span>
-                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                    {ct.target}
-                  </span>
+                    {(psiphonStatus.available_regions?.length ?? 0) > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2.5 text-xs">
+                        <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">
+                          {t("psi.liveRegions")}:
+                        </span>
+                        {psiphonStatus.available_regions!.map((cc) => (
+                          <span
+                            key={cc}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)]"
+                          >
+                            <CountryFlag code={cc} className="h-2.5 w-3.5" />
+                            <span>{cc}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {psiphonStatus?.last_error && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+                    {psiphonStatus.last_error}
+                  </div>
+                )}
+
+                <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                        {t("core.updateInstallPsiphon")}
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {t("core.psiphonReleaseDesc")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loadingPsiphonReleases}
+                      onClick={() => void fetchPsiphonReleases(useProxy)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${loadingPsiphonReleases ? "animate-spin" : ""}`}
+                      />
+                      {t("common.refresh")}
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {t("core.psiphonReleaseVersion")}
+                      <select
+                        value={psiphonVer}
+                        onChange={(e) => setPsiphonVer(e.target.value)}
+                        className="c2ray-input mt-1.5"
+                      >
+                        <option value="latest">{t("core.latestStable")}</option>
+                        {psiphonReleases.map((r) => (
+                          <option key={r.tag_name} value={r.tag_name}>
+                            {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                            {formatBytes(r.asset_size)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {t("core.aetherReuseMirror")}
+                    </p>
+                  </div>
+
+                  <DownloadProgressPanel
+                    progress={psiphonProgress}
+                    speedHistory={psiphonSpeedHistory}
+                    active={installingPsiphon}
+                    variant="psiphon"
+                  />
+
+                  <div className="flex flex-wrap gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={installingPsiphon}
+                      onClick={() => void handleInstallPsiphon()}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${activeTheme.buttonGradient}`}
+                    >
+                      <ArrowDownToLine className="h-4 w-4" />
+                      {installingPsiphon
+                        ? t("core.installing")
+                        : t("core.downloadInstallPsiphon")}
+                    </button>
+
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-pink-500/40">
+                      <Upload className={`h-4 w-4 ${activeTheme.iconColor}`} />
+                      <span>{t("core.uploadPsiphon")}</span>
+                      <input
+                        type="file"
+                        accept=".zip,.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                        onChange={handleUploadPsiphon}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 </div>
-                <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
-                  {t("firefoxvpn.connTestStages", {
-                    tunnel: ct.tunnel_ms,
-                    tls: ct.tls_ms,
-                    resp: ct.response_ms,
-                    total: ct.total_ms,
+              </>
+            )}
+
+            {/* ==================== HYSTERIA 2 WORKSPACE ==================== */}
+            {selectedCore === "hysteria" && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                        hysteriaStatus?.running ? activeTheme.iconBoxActive : activeTheme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name="hysteria" className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {t("core.hysteriaTitle")}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                            hysteriaStatus?.running
+                              ? "bg-emerald-500/15 text-[var(--status-success)]"
+                              : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {hysteriaStatus?.running
+                            ? hysteriaStatus.stage || t("common.running")
+                            : t("common.idle")}
+                        </span>
+                        {hysteriaStatus?.running && hysteriaStatus.mode && (
+                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${activeTheme.badge}`}>
+                            {hysteriaStatus.mode}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {hysteriaStatus?.installed ? (
+                          <>
+                            {t("core.installedVer", { version: hysteriaStatus.version })}
+                            {hysteriaStatus.running
+                              ? ` · PID ${hysteriaStatus.pid} · SOCKS5 :${hysteriaStatus.listen_port || 1829}`
+                              : t("core.hysteriaReady")}
+                          </>
+                        ) : (
+                          t("core.hysteriaNotInstalled")
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {hysteriaStatus?.running && (
+                    <button
+                      type="button"
+                      disabled={stoppingHy}
+                      onClick={() => void handleStopHysteria()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      {stoppingHy ? t("core.stopping") : t("core.stopHysteria")}
+                    </button>
+                  )}
+                </div>
+
+                {hysteriaStatus?.running && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.activeProfile")}
+                      </div>
+                      <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                        {hysteriaStatus.active_remark ? (
+                          <FlagText text={hysteriaStatus.active_remark} />
+                        ) : (
+                          "—"
+                        )}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.hysteriaServer")}
+                      </div>
+                      <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
+                        {hysteriaStatus.server || "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.hysteriaUdp")}
+                      </div>
+                      <div className="mt-1 font-semibold text-[var(--text-primary)]">
+                        {hysteriaStatus.udp_enabled ? t("common.enabled") : "—"}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {hysteriaStatus?.last_error && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+                    {hysteriaStatus.last_error}
+                  </div>
+                )}
+
+                <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                        {t("core.updateInstallHysteria")}
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {t("core.hysteriaReleaseDesc")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loadingHyReleases}
+                      onClick={() => void fetchHysteriaReleases(useProxy)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${loadingHyReleases ? "animate-spin" : ""}`}
+                      />
+                      {t("common.refresh")}
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {t("core.hysteriaReleaseVersion")}
+                      <select
+                        value={hyVer}
+                        onChange={(e) => setHyVer(e.target.value)}
+                        className="c2ray-input mt-1.5"
+                      >
+                        <option value="latest">{t("core.latestStable")}</option>
+                        {hyReleases.map((r) => (
+                          <option key={r.tag_name} value={r.tag_name}>
+                            {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                            {formatBytes(r.asset_size)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      {t("core.aetherReuseMirror")}
+                    </p>
+                  </div>
+
+                  <DownloadProgressPanel
+                    progress={hysteriaProgress}
+                    speedHistory={hysteriaSpeedHistory}
+                    active={installingHy}
+                    variant="hysteria"
+                  />
+
+                  <div className="flex flex-wrap gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={installingHy}
+                      onClick={() => void handleInstallHysteria()}
+                      className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${activeTheme.buttonGradient}`}
+                    >
+                      <ArrowDownToLine className="h-4 w-4" />
+                      {installingHy
+                        ? t("core.installing")
+                        : t("core.downloadInstallHysteria")}
+                    </button>
+
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-amber-500/40">
+                      <Upload className={`h-4 w-4 ${activeTheme.iconColor}`} />
+                      <span>{t("core.uploadHysteria")}</span>
+                      <input
+                        type="file"
+                        accept=".zip,.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                        onChange={handleUploadHysteria}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* ==================== DNS TUNNEL WORKSPACE ==================== */}
+            {selectedCore === "dnstunnel" && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                        dnstunnelStatus?.running ? activeTheme.iconBoxActive : activeTheme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name="dnstunnel" className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {t("core.dnsEnginesTitle")}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                            dnstunnelStatus?.running
+                              ? "bg-emerald-500/15 text-[var(--status-success)]"
+                              : activeTheme.badge
+                          }`}
+                        >
+                          {dnstunnelStatus?.running
+                            ? `${dnstunnelStatus.active_engine || t("core.running")} · ${dnstunnelStatus.readiness_pct ?? 0}%`
+                            : t("core.enginesReadyCount", { ready: dnsReadyCount, total: 4 })}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {t("core.dnsEnginesDesc")}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDNSScanner({ tab: "scanner" })}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${activeTheme.outlineButton}`}
+                    >
+                      <Radar className="h-3.5 w-3.5" />
+                      {t("dnsScanner.toolbarBtn")}
+                    </button>
+                    {dnstunnelStatus?.running && (
+                      <button
+                        type="button"
+                        disabled={stoppingDNS}
+                        onClick={() => void handleStopDNSTunnel()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        {t("core.stop")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {dnstunnelStatus?.running && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.dnsActivePort")}
+                      </div>
+                      <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
+                        {dnstunnelStatus.active_engine || "dnstunnel"} · 127.0.0.1:
+                        {dnstunnelStatus.listen_port || 1839}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.dnsReadiness")}
+                      </div>
+                      <div className="mt-1 tabular-nums font-semibold text-[var(--text-primary)]">
+                        {dnstunnelStatus.readiness_pct ?? 0}%
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.dnsHealthyPaths")}
+                      </div>
+                      <div className="mt-1 tabular-nums font-semibold text-[var(--text-primary)]">
+                        {dnstunnelStatus.healthy_paths}/{dnstunnelStatus.total_paths}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {dnstunnelStatus?.last_error && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+                    {dnstunnelStatus.last_error}
+                  </div>
+                )}
+
+                <div className="grid gap-3.5 md:grid-cols-2">
+                  {(
+                    [
+                      { id: "soar", name: "Soar", sub: t("core.dnsSoarSub"), native: true },
+                      {
+                        id: "cottendns",
+                        name: "CottenDNS / CottenMax",
+                        sub: t("core.dnsCottenSub"),
+                        native: false,
+                      },
+                      {
+                        id: "masterdns",
+                        name: "MasterDNS",
+                        sub: t("core.dnsMasterSub"),
+                        native: false,
+                      },
+                      {
+                        id: "stormdns",
+                        name: "StormDNS",
+                        sub: t("core.dnsStormSub"),
+                        native: false,
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const info = dnstunnelStatus?.engines?.[item.id];
+                    const isActive =
+                      dnstunnelStatus?.running && dnstunnelStatus.active_engine === item.id;
+                    const relList = dnsReleases[item.id] || [];
+                    const isBusy = Boolean(dnsInstalling[item.id]);
+                    const isLoadingRels = Boolean(dnsLoadingReleases[item.id]);
+                    const prog = dnstunnelProgress[item.id] ?? null;
+                    const spdHist = dnstunnelSpeedHistory[item.id] || [];
+
+                    return (
+                      <div
+                        key={item.id}
+                        className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 ${
+                          isActive
+                            ? "border-blue-500/45 bg-blue-500/8"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-muted)]"
+                        }`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <CoreIcon
+                                name="dnstunnel"
+                                className={`h-4 w-4 shrink-0 ${activeTheme.iconColor}`}
+                              />
+                              <span className="text-sm font-semibold text-[var(--text-primary)]">
+                                {item.name}
+                              </span>
+                              {item.native ? (
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${activeTheme.badge}`}
+                                >
+                                  {t("core.dnsNativeBadge")}
+                                </span>
+                              ) : info?.installed ? (
+                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--status-success)]">
+                                  {info.version || t("core.installedVer", { version: "" })}
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-amber-500/18 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                                  {t("core.notInstalled")}
+                                </span>
+                              )}
+                              {isActive && (
+                                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--status-success)]">
+                                  {t("core.running")} · {dnstunnelStatus?.readiness_pct ?? 0}%
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-xs text-[var(--text-muted)]">{item.sub}</p>
+                          {item.native && info?.version && (
+                            <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+                              {info.version}
+                            </p>
+                          )}
+                        </div>
+
+                        {!item.native && (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label={`${item.name} release`}
+                                value={dnsSelectedVer[item.id] || "latest"}
+                                onChange={(e) =>
+                                  setDnsSelectedVer((prev) => ({
+                                    ...prev,
+                                    [item.id]: e.target.value,
+                                  }))
+                                }
+                                className="c2ray-input min-w-[140px] flex-1 py-1.5 text-xs"
+                              >
+                                <option value="latest">{t("core.latestRelease")}</option>
+                                {relList.map((r) => (
+                                  <option key={r.tag_name} value={r.tag_name}>
+                                    {r.tag_name} ({formatBytes(r.asset_size)})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={isLoadingRels}
+                                onClick={() => void fetchDNSTunnelReleases(item.id, useProxy)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                              >
+                                <RefreshCw
+                                  className={`h-3.5 w-3.5 ${isLoadingRels ? "animate-spin" : ""}`}
+                                />
+                                {t("common.refresh")}
+                              </button>
+                            </div>
+
+                            <DownloadProgressPanel
+                              progress={prog}
+                              speedHistory={spdHist}
+                              active={isBusy}
+                              variant="dnstunnel"
+                            />
+
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleInstallDNSTunnel(item.id)}
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-60 ${activeTheme.buttonGradient}`}
+                              >
+                                <ArrowDownToLine className="h-3.5 w-3.5" />
+                                {isBusy ? t("core.installing") : t("core.installOrUpdate")}
+                              </button>
+                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-blue-500/40">
+                                <Upload className={`h-3.5 w-3.5 ${activeTheme.iconColor}`} />
+                                <span>{t("core.uploadBinary")}</span>
+                                <input
+                                  type="file"
+                                  accept=".zip,.tar.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                                  onChange={(e) => void handleUploadDNSTunnel(item.id, e)}
+                                  className="sr-only"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
                   })}
-                </span>
-              </div>
-              {ct.error && (
-                <div className="mt-1 text-red-700 dark:text-red-400">{ct.error}</div>
-              )}
-              {(ct.exit_ipv4 || ct.exit_ipv6 || ct.exit_country) && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-                  {ct.exit_country && (
-                    <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
-                      <CountryFlag code={ct.exit_country} />
-                      {ct.exit_country}
-                      {ct.exit_city ? ` · ${ct.exit_city}` : ""}
-                    </span>
-                  )}
-                  {ct.exit_ipv4 && (
-                    <span className="font-mono">IPv4: {ct.exit_ipv4}</span>
-                  )}
-                  {ct.exit_ipv6 && (
-                    <span className="font-mono">IPv6: {ct.exit_ipv6}</span>
-                  )}
-                  {ct.exit_network && <span>{ct.exit_network}</span>}
                 </div>
-              )}
-            </div>
-          );
-        })()}
+              </>
+            )}
 
-        {/* Binary Updater & Upload */}
-        <div className="grid gap-6 lg:grid-cols-2">
-          <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                  {t("firefoxvpn.updateInstallTitle")}
-                </h3>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {t("firefoxvpn.releaseDesc")}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={loadingFFReleases}
-                onClick={() => void fetchFirefoxVPNReleases(useProxy)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loadingFFReleases ? "animate-spin" : ""}`}
-                />
-                {t("common.refresh")}
-              </button>
-            </div>
+            {/* ==================== FIREFOX VPN WORKSPACE ==================== */}
+            {selectedCore === "firefoxvpn" && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
+                        firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only
+                          ? activeTheme.iconBoxActive
+                          : activeTheme.iconBox
+                      }`}
+                    >
+                      <CoreIcon name="firefoxvpn" className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {t("firefoxvpn.coreTitle")}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                            firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only
+                              ? firefoxvpnStatus.phase === "error"
+                                ? "bg-red-500/15 text-[var(--status-danger)]"
+                                : firefoxvpnStatus.sleeping || firefoxvpnStatus.phase === "idle"
+                                  ? "bg-amber-500/18 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                                  : "bg-emerald-500/15 text-[var(--status-success)]"
+                              : firefoxvpnStatus?.running && firefoxvpnStatus?.daemon_only
+                                ? activeTheme.badge
+                                : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {firefoxvpnStatus?.running
+                            ? firefoxvpnStatus.daemon_only
+                              ? t("firefoxvpn.phaseDaemonStandby")
+                              : firefoxvpnStatus.sleeping
+                                ? t("firefoxvpn.phaseSleeping")
+                                : firefoxvpnStatus.phase || t("common.running")
+                            : t("common.idle")}
+                        </span>
+                        {firefoxvpnStatus?.warp_active && (
+                          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${CORE_THEME.aether.badge}`}>
+                            {firefoxvpnStatus.warp_only ? "WARP Only" : "WARP"}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                        {firefoxvpnStatus?.installed ? (
+                          <>
+                            {t("core.installedVer", {
+                              version: firefoxvpnStatus.version || "unknown",
+                            })}
+                            {firefoxvpnStatus.running
+                              ? ` · PID ${firefoxvpnStatus.pid} · SOCKS5 :${firefoxvpnStatus.listen_port || 1849} · API :${firefoxvpnStatus.api_port || 1850}`
+                              : ` · ${t("firefoxvpn.readyHint")}`}
+                          </>
+                        ) : (
+                          t("firefoxvpn.notInstalledHint")
+                        )}
+                      </p>
+                    </div>
+                  </div>
 
-            <div className="space-y-3">
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                {t("firefoxvpn.releaseVersion")}
-                <select
-                  value={ffVer}
-                  onChange={(e) => setFFVer(e.target.value)}
-                  className="c2ray-input mt-1.5"
-                >
-                  <option value="latest">{t("core.latestStable")}</option>
-                  {ffReleases.map((r) => (
-                    <option key={r.tag_name} value={r.tag_name}>
-                      {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
-                      {formatBytes(r.asset_size)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {t("core.aetherReuseMirror")}
-              </p>
-            </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {firefoxvpnStatus?.installed && (
+                      <button
+                        type="button"
+                        disabled={testingFF}
+                        onClick={() => void handleTestFirefoxVPNConnection()}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold disabled:opacity-50 ${activeTheme.outlineButton}`}
+                      >
+                        <Activity className={`h-3.5 w-3.5 ${testingFF ? "animate-spin" : ""}`} />
+                        {testingFF ? t("firefoxvpn.testingConnection") : t("firefoxvpn.testConnection")}
+                      </button>
+                    )}
+                    {firefoxvpnStatus?.running && (
+                      <button
+                        type="button"
+                        disabled={stoppingFF}
+                        onClick={() => void handleStopFirefoxVPN()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        {stoppingFF ? t("core.stopping") : t("firefoxvpn.stopCore")}
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-            <DownloadProgressPanel
-              progress={firefoxvpnProgress}
-              speedHistory={firefoxvpnSpeedHistory}
-              active={installingFF}
-              variant="firefoxvpn"
-            />
+                {/* Runtime Grid */}
+                {firefoxvpnStatus?.running && (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("core.activeProfile")}
+                      </div>
+                      <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                        {firefoxvpnStatus.active_remark ? (
+                          <FlagText text={firefoxvpnStatus.active_remark} />
+                        ) : (
+                          "—"
+                        )}
+                      </div>
+                    </div>
 
-            <div className="flex flex-wrap gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={installingFF}
-                onClick={() => void handleInstallFirefoxVPN()}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
-              >
-                <ArrowDownToLine className="h-4 w-4" />
-                {installingFF ? t("core.installing") : t("core.installOrUpdate")}
-              </button>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("firefoxvpn.exitLocation")}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 truncate font-semibold text-[var(--text-primary)]">
+                        {firefoxvpnStatus.country_code && (
+                          <CountryFlag code={firefoxvpnStatus.country_code} />
+                        )}
+                        <span className="truncate">
+                          {firefoxvpnStatus.country_name ||
+                            firefoxvpnStatus.selection_name ||
+                            firefoxvpnStatus.selection ||
+                            "—"}
+                          {firefoxvpnStatus.city_name ? ` · ${firefoxvpnStatus.city_name}` : ""}
+                        </span>
+                        {firefoxvpnStatus.transport && (
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${activeTheme.badge}`}>
+                            {firefoxvpnStatus.transport}
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-orange-500/40">
-                <Upload className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                <span>{t("firefoxvpn.uploadArchive")}</span>
-                <input
-                  type="file"
-                  accept=".zip,.tar.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
-                  onChange={handleUploadFirefoxVPN}
-                  className="sr-only"
-                />
-              </label>
-            </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("firefoxvpn.activeAccount")}
+                      </div>
+                      <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                        <bdi dir="ltr">{firefoxvpnStatus.active_account_email || "—"}</bdi>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                        {firefoxvpnStatus.accounts_ready}/{firefoxvpnStatus.accounts_total}{" "}
+                        {t("firefoxvpn.accountsReadyShort")}
+                        {!firefoxvpnStatus.active_account_unlimited &&
+                        typeof firefoxvpnStatus.active_account_used_pct === "number" &&
+                        firefoxvpnStatus.active_account_limit_bytes
+                          ? ` · ${firefoxvpnStatus.active_account_used_pct.toFixed(0)}%`
+                          : ""}
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                        {t("firefoxvpn.exitIPs")}
+                      </div>
+                      <div className="mt-1 truncate font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                        {firefoxvpnStatus.exit_ipv4 || firefoxvpnStatus.exit_ipv6 || "—"}
+                      </div>
+                      {firefoxvpnStatus.exit_network && (
+                        <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                          {firefoxvpnStatus.exit_network}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Warnings: Exit Mismatch, Errors, Refused Port Notices */}
+                {firefoxvpnStatus?.last_error && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+                    {firefoxvpnStatus.last_error}
+                  </div>
+                )}
+                {firefoxvpnStatus?.exit_mismatch && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>
+                      {t("firefoxvpn.exitMismatchWarn", {
+                        chosen:
+                          firefoxvpnStatus.exit_mismatch.chosen_country_name ||
+                          firefoxvpnStatus.exit_mismatch.chosen_country_code,
+                        actual:
+                          firefoxvpnStatus.exit_mismatch.exit_country_name ||
+                          firefoxvpnStatus.exit_mismatch.exit_country_code,
+                      })}
+                    </span>
+                  </div>
+                )}
+                {(firefoxvpnStatus?.notices || []).map((notice, idx) => (
+                  <div
+                    key={`${notice.kind}-${idx}`}
+                    className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold">
+                        {notice.kind} ({notice.count}×): {notice.detail}
+                      </div>
+                      {notice.hosts && notice.hosts.length > 0 && (
+                        <div className="mt-0.5 truncate font-mono text-[11px] opacity-90">
+                          {notice.hosts.join(", ")}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {/* Connection Test Result */}
+                {(ffConnTest || firefoxvpnStatus?.last_test) &&
+                  (() => {
+                    const ct = ffConnTest || firefoxvpnStatus?.last_test;
+                    if (!ct) return null;
+                    return (
+                      <div
+                        className={`rounded-2xl border p-3.5 text-xs ${
+                          ct.ok
+                            ? "border-emerald-500/30 bg-emerald-500/5"
+                            : "border-red-500/30 bg-red-500/5"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                            <span>
+                              {ct.ok ? t("firefoxvpn.connTestOK") : t("firefoxvpn.connTestFailed")}
+                            </span>
+                            <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                              {ct.target}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
+                            {t("firefoxvpn.connTestStages", {
+                              tunnel: ct.tunnel_ms,
+                              tls: ct.tls_ms,
+                              resp: ct.response_ms,
+                              total: ct.total_ms,
+                            })}
+                          </span>
+                        </div>
+                        {ct.error && (
+                          <div className="mt-1 text-red-700 dark:text-red-400">{ct.error}</div>
+                        )}
+                        {(ct.exit_ipv4 || ct.exit_ipv6 || ct.exit_country) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
+                            {ct.exit_country && (
+                              <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
+                                <CountryFlag code={ct.exit_country} />
+                                {ct.exit_country}
+                                {ct.exit_city ? ` · ${ct.exit_city}` : ""}
+                              </span>
+                            )}
+                            {ct.exit_ipv4 && (
+                              <span className="font-mono">IPv4: {ct.exit_ipv4}</span>
+                            )}
+                            {ct.exit_ipv6 && (
+                              <span className="font-mono">IPv6: {ct.exit_ipv6}</span>
+                            )}
+                            {ct.exit_network && <span>{ct.exit_network}</span>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                {/* Binary Updater & Account Manager */}
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {t("firefoxvpn.updateInstallTitle")}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {t("firefoxvpn.releaseDesc")}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loadingFFReleases}
+                        onClick={() => void fetchFirefoxVPNReleases(useProxy)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${loadingFFReleases ? "animate-spin" : ""}`}
+                        />
+                        {t("common.refresh")}
+                      </button>
+                    </div>
+
+                    <div className="space-y-3">
+                      <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                        {t("firefoxvpn.releaseVersion")}
+                        <select
+                          value={ffVer}
+                          onChange={(e) => setFFVer(e.target.value)}
+                          className="c2ray-input mt-1.5"
+                        >
+                          <option value="latest">{t("core.latestStable")}</option>
+                          {ffReleases.map((r) => (
+                            <option key={r.tag_name} value={r.tag_name}>
+                              {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                              {formatBytes(r.asset_size)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {t("core.aetherReuseMirror")}
+                      </p>
+                    </div>
+
+                    <DownloadProgressPanel
+                      progress={firefoxvpnProgress}
+                      speedHistory={firefoxvpnSpeedHistory}
+                      active={installingFF}
+                      variant="firefoxvpn"
+                    />
+
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={installingFF}
+                        onClick={() => void handleInstallFirefoxVPN()}
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60 ${activeTheme.buttonGradient}`}
+                      >
+                        <ArrowDownToLine className="h-4 w-4" />
+                        {installingFF ? t("core.installing") : t("core.installOrUpdate")}
+                      </button>
+
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-orange-500/40">
+                        <Upload className={`h-4 w-4 ${activeTheme.iconColor}`} />
+                        <span>{t("firefoxvpn.uploadArchive")}</span>
+                        <input
+                          type="file"
+                          accept=".zip,.tar.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                          onChange={handleUploadFirefoxVPN}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Account & Backup Manager */}
+                  <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+                    <FirefoxAccountManager
+                      installed={Boolean(firefoxvpnStatus?.installed)}
+                      onAccountsChanged={onRefreshStatus}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
-
-          {/* Account & Backup Manager */}
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
-            <FirefoxAccountManager
-              installed={Boolean(firefoxvpnStatus?.installed)}
-              onAccountsChanged={onRefreshStatus}
-            />
-          </div>
-        </div>
-      </motion.section>
+        </motion.section>
+      </AnimatePresence>
     </div>
   );
 }

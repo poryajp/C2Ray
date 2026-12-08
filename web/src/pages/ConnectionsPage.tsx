@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useToast } from "../components/Toast";
+import { CORE_THEME } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type { ConnectionEntry } from "../lib/types";
 
@@ -42,10 +43,15 @@ function outboundBadgeClass(tag: string): string {
   if (t === "block") {
     return "bg-red-500/15 text-[var(--status-danger)] ring-1 ring-red-500/25";
   }
+  if (t.includes("aether")) return CORE_THEME.aether.badge;
+  if (t.includes("psiphon")) return CORE_THEME.psiphon.badge;
+  if (t.includes("hysteria")) return CORE_THEME.hysteria.badge;
+  if (t.includes("dnstunnel") || t.includes("dns-tunnel")) return CORE_THEME.dnstunnel.badge;
+  if (t.includes("firefoxvpn")) return CORE_THEME.firefoxvpn.badge;
   if (t.startsWith("pinned-")) {
     return "bg-indigo-500/15 text-[var(--brand-secondary)] ring-1 ring-indigo-500/25";
   }
-  return "bg-cyan-500/15 text-[var(--brand-primary)] ring-1 ring-cyan-500/25";
+  return CORE_THEME.xray.badge;
 }
 
 export function ConnectionsPage({

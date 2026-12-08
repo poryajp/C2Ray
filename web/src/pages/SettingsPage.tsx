@@ -23,9 +23,11 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { CoreIcon } from "../components/CoreIcons";
 import { FlagText } from "../components/FlagText";
 import { useToast } from "../components/Toast";
 import * as api from "../lib/api";
+import { CORE_THEME } from "../lib/coreTheme";
 import { LOCALE_OPTIONS, useI18n, type Locale } from "../lib/i18n";
 import type { ResolvedTheme, ThemePreference } from "../lib/theme";
 import type {
@@ -40,6 +42,8 @@ import type {
 interface SettingsPageProps {
   bootstrap: BootstrapResponse | null;
   profiles: Profile[];
+  tunStatus?: TUNStatusResponse | null;
+  onTunStatusChange?: (status: TUNStatusResponse) => void;
   themePreference: ThemePreference;
   systemTheme: ResolvedTheme;
   onSetTheme: (pref: ThemePreference) => void;
@@ -50,6 +54,8 @@ interface SettingsPageProps {
 export function SettingsPage({
   bootstrap,
   profiles,
+  tunStatus: externalTunStatus,
+  onTunStatusChange,
   themePreference,
   systemTheme,
   onSetTheme,
@@ -68,7 +74,9 @@ export function SettingsPage({
   const [changingPass, setChangingPass] = useState(false);
 
   // TUN state
-  const [tunStatus, setTunStatus] = useState<TUNStatusResponse | null>(null);
+  const [tunStatus, setTunStatus] = useState<TUNStatusResponse | null>(
+    externalTunStatus ?? null,
+  );
   const [togglingTUN, setTogglingTUN] = useState(false);
   const [installingWintun, setInstallingWintun] = useState(false);
   const [elevating, setElevating] = useState(false);
@@ -103,9 +111,18 @@ export function SettingsPage({
   }, [bootstrap, draft]);
 
   useEffect(() => {
+    if (!externalTunStatus) return;
+    setTunStatus(externalTunStatus);
+    setDraft((prev) => (prev ? { ...prev, tun: externalTunStatus.settings } : prev));
+  }, [externalTunStatus]);
+
+  useEffect(() => {
     void api
       .getTUNStatus()
-      .then(setTunStatus)
+      .then((res) => {
+        setTunStatus(res);
+        onTunStatusChange?.(res);
+      })
       .catch(() => {});
     void api
       .listTokens()
@@ -184,6 +201,7 @@ export function SettingsPage({
     try {
       const res = await api.toggleTUN(enabled);
       setTunStatus(res);
+      onTunStatusChange?.(res);
       if (draft) {
         const next = { ...draft, tun: res.settings };
         setDraft(next);
@@ -205,6 +223,7 @@ export function SettingsPage({
     try {
       const res = await api.installWintun({ use_proxy: Boolean(bootstrap?.core?.running) });
       setTunStatus(res);
+      onTunStatusChange?.(res);
       pushToast(t("settings.toastWintunInstalled"), "success");
     } catch (err) {
       pushToast((err as Error).message, "error");
@@ -220,6 +239,7 @@ export function SettingsPage({
       if (res.already_elevated) {
         const fresh = await api.getTUNStatus();
         setTunStatus(fresh);
+        onTunStatusChange?.(fresh);
         pushToast(t("settings.toastElevatedReady"), "success");
         return;
       }
@@ -231,6 +251,7 @@ export function SettingsPage({
             const fresh = await api.getTUNStatus();
             if (fresh.capabilities.admin_privileges) {
               setTunStatus(fresh);
+              onTunStatusChange?.(fresh);
               pushToast(t("settings.toastElevatedReady"), "success");
               return;
             }
@@ -1203,7 +1224,10 @@ export function SettingsPage({
                   />
                 </label>
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("settings.aetherInternalPort")}
+                  <span className="inline-flex items-center gap-1.5">
+                    <CoreIcon name="aether" className={`h-3.5 w-3.5 ${CORE_THEME.aether.iconColor}`} />
+                    <span>{t("settings.aetherInternalPort")}</span>
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -1222,7 +1246,10 @@ export function SettingsPage({
                   />
                 </label>
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("settings.psiphonBridgePort")}
+                  <span className="inline-flex items-center gap-1.5">
+                    <CoreIcon name="psiphon" className={`h-3.5 w-3.5 ${CORE_THEME.psiphon.iconColor}`} />
+                    <span>{t("settings.psiphonBridgePort")}</span>
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -1241,7 +1268,10 @@ export function SettingsPage({
                   />
                 </label>
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("settings.hysteriaBridgePort")}
+                  <span className="inline-flex items-center gap-1.5">
+                    <CoreIcon name="hysteria" className={`h-3.5 w-3.5 ${CORE_THEME.hysteria.iconColor}`} />
+                    <span>{t("settings.hysteriaBridgePort")}</span>
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -1260,7 +1290,10 @@ export function SettingsPage({
                   />
                 </label>
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("settings.dnsTunnelBridgePort")}
+                  <span className="inline-flex items-center gap-1.5">
+                    <CoreIcon name="dnstunnel" className={`h-3.5 w-3.5 ${CORE_THEME.dnstunnel.iconColor}`} />
+                    <span>{t("settings.dnsTunnelBridgePort")}</span>
+                  </span>
                   <input
                     type="number"
                     min={1}
@@ -1279,7 +1312,10 @@ export function SettingsPage({
                   />
                 </label>
                 <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                  {t("settings.firefoxvpnBridgePort")}
+                  <span className="inline-flex items-center gap-1.5">
+                    <CoreIcon name="firefoxvpn" className={`h-3.5 w-3.5 ${CORE_THEME.firefoxvpn.iconColor}`} />
+                    <span>{t("settings.firefoxvpnBridgePort")}</span>
+                  </span>
                   <input
                     type="number"
                     min={1}

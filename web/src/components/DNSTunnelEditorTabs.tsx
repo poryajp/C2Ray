@@ -1,6 +1,7 @@
 import { AlertTriangle, FileUp, Radar, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ChangeEvent } from "react";
 import * as api from "../lib/api";
+import { CORE_THEME } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type {
   CottenDNSConfig,
@@ -337,8 +338,8 @@ export function DNSTunnelExtraTabPanels({
             </div>
 
             {isCottenMax && (
-              <div className="space-y-3 rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5">
-                <h4 className="text-xs font-semibold text-sky-700 dark:text-sky-400">
+              <div className="space-y-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-3.5">
+                <h4 className={`text-xs font-semibold ${CORE_THEME.dnstunnel.iconColor}`}>
                   {t("dnstunnel.cottenMaxSection")}
                 </h4>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -365,7 +366,7 @@ export function DNSTunnelExtraTabPanels({
                         onChange={(e) =>
                           updateCottenMax({ low_reduction_pct: Number(e.target.value) })
                         }
-                        className="mt-2 w-full accent-sky-400"
+                        className="mt-2 w-full accent-blue-500"
                       />
                     </label>
                   )}
@@ -439,7 +440,7 @@ export function DNSTunnelExtraTabPanels({
                       onChange={(e) =>
                         updateCottenMax({ fec_download_enabled: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-sky-400"
+                      className="h-4 w-4 rounded accent-blue-500"
                     />
                     <span>{t("dnstunnel.fecDownload")}</span>
                   </label>
@@ -450,7 +451,7 @@ export function DNSTunnelExtraTabPanels({
                       onChange={(e) =>
                         updateCottenMax({ qname_label_jitter: e.target.checked })
                       }
-                      className="h-4 w-4 rounded accent-sky-400"
+                      className="h-4 w-4 rounded accent-blue-500"
                     />
                     <span>{t("dnstunnel.labelJitter")}</span>
                   </label>
@@ -685,7 +686,7 @@ export function DNSTunnelExtraTabPanels({
                     targetProfileId: editingProfileId,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-400 transition-colors hover:bg-sky-500/20"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${CORE_THEME.dnstunnel.outlineButton}`}
               >
                 <Radar className="h-3.5 w-3.5" />
                 <span>{t("dnsScanner.toolbarBtn")}</span>

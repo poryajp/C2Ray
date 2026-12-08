@@ -14,9 +14,20 @@ import {
   Terminal,
 } from "lucide-react";
 import { motion } from "motion/react";
+import { CORE_THEME, type CoreId } from "../lib/coreTheme";
 import { useI18n, type TranslationKey } from "../lib/i18n";
-import type { NavSection } from "../lib/types";
+import type {
+  AetherStatus,
+  CoreStatus,
+  DNSTunnelStatus,
+  FirefoxVPNStatus,
+  HysteriaStatus,
+  NavSection,
+  PsiphonStatus,
+} from "../lib/types";
 import { BrandLogo } from "./BrandLogo";
+import { CoreIcon } from "./CoreIcons";
+import { CountryFlag } from "./FlagText";
 
 interface SidebarProps {
   active: NavSection;
@@ -28,6 +39,12 @@ interface SidebarProps {
   hideLogout?: boolean;
   apiOnline: boolean;
   coreRunning: boolean;
+  coreStatus?: CoreStatus | null;
+  aetherStatus?: AetherStatus | null;
+  psiphonStatus?: PsiphonStatus | null;
+  hysteriaStatus?: HysteriaStatus | null;
+  dnstunnelStatus?: DNSTunnelStatus | null;
+  firefoxvpnStatus?: FirefoxVPNStatus | null;
   arch?: string;
 }
 
@@ -67,9 +84,102 @@ export function Sidebar({
   hideLogout = false,
   apiOnline,
   coreRunning,
+  coreStatus,
+  aetherStatus,
+  psiphonStatus,
+  hysteriaStatus,
+  dnstunnelStatus,
+  firefoxvpnStatus,
   arch,
 }: SidebarProps) {
   const { t } = useI18n();
+
+  const runningCores: Array<{
+    id: CoreId;
+    label: string;
+    detail: string;
+    flag?: string;
+    tone: "emerald" | "amber";
+  }> = [];
+
+  if (coreStatus?.running ?? coreRunning) {
+    runningCores.push({
+      id: "xray",
+      label: "Xray",
+      detail: coreStatus?.version ? `v${coreStatus.version}` : t("common.running"),
+      tone: "emerald",
+    });
+  }
+  if (aetherStatus?.running) {
+    runningCores.push({
+      id: "aether",
+      label: "Aether",
+      detail: (aetherStatus.protocol || "masque").toUpperCase(),
+      flag: aetherStatus.exit_country,
+      tone: "emerald",
+    });
+  }
+  if (psiphonStatus?.running) {
+    runningCores.push({
+      id: "psiphon",
+      label: "Psiphon",
+      detail: (psiphonStatus.mode || "bridge").toUpperCase(),
+      flag: psiphonStatus.egress_region,
+      tone: "emerald",
+    });
+  }
+  if (hysteriaStatus?.running) {
+    runningCores.push({
+      id: "hysteria",
+      label: "Hysteria 2",
+      detail:
+        hysteriaStatus.mode === "standalone"
+          ? t("dock.hyStandalone")
+          : t("dock.hyBridge"),
+      tone: "emerald",
+    });
+  }
+  if (dnstunnelStatus?.running) {
+    const dnsLabel =
+      dnstunnelStatus.active_mode === "cottenmax"
+        ? "CottenMax"
+        : dnstunnelStatus.active_engine === "cottendns"
+          ? "CottenDNS"
+          : dnstunnelStatus.active_engine === "masterdns"
+            ? "MasterDNS"
+            : dnstunnelStatus.active_engine === "stormdns"
+              ? "StormDNS"
+              : dnstunnelStatus.active_engine === "soar"
+                ? "Soar"
+                : "DNS";
+    runningCores.push({
+      id: "dnstunnel",
+      label: dnsLabel,
+      detail: `${dnstunnelStatus.readiness_pct ?? 0}%`,
+      tone: "emerald",
+    });
+  }
+  if (firefoxvpnStatus?.running) {
+    runningCores.push({
+      id: "firefoxvpn",
+      label: "Firefox VPN",
+      detail: firefoxvpnStatus.daemon_only
+        ? t("firefoxvpn.phaseDaemonStandby")
+        : firefoxvpnStatus.sleeping
+          ? t("firefoxvpn.phaseSleeping")
+          : firefoxvpnStatus.phase || t("common.running"),
+      flag: firefoxvpnStatus.country_code,
+      tone:
+        firefoxvpnStatus.phase === "error" ||
+        firefoxvpnStatus.sleeping ||
+        firefoxvpnStatus.daemon_only
+          ? "amber"
+          : "emerald",
+    });
+  }
+
+  const anyActive = runningCores.length > 0;
+  const primaryActiveCoreId: CoreId = runningCores[0]?.id ?? "xray";
   return (
     <>
       <motion.aside
@@ -153,33 +263,116 @@ export function Sidebar({
         </div>
 
         <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-          {!collapsed && (
-            <div className="flex items-center justify-between rounded-xl bg-[var(--bg-muted)] px-3 py-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="relative flex h-2.5 w-2.5">
-                  {apiOnline && coreRunning && (
-                    <span className="beacon-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
-                  )}
-                  <span
-                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
-                      !apiOnline
-                        ? "bg-amber-500"
-                        : coreRunning
-                          ? "bg-emerald-500"
-                          : "bg-slate-400"
-                    }`}
-                  />
-                </span>
-                <span className="font-medium text-[var(--text-secondary)]">
-                  {!apiOnline
-                    ? t("nav.reconnecting")
-                    : coreRunning
-                      ? t("nav.xrayRunning")
-                      : t("nav.xrayStopped")}
-                </span>
+          {!collapsed ? (
+            !apiOnline ? (
+              <div className="flex items-center justify-between rounded-xl bg-[var(--bg-muted)] px-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    {t("nav.reconnecting")}
+                  </span>
+                </div>
+                <Activity className="h-3.5 w-3.5 text-amber-500" />
               </div>
-              <Activity className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
-            </div>
+            ) : !anyActive ? (
+              <button
+                type="button"
+                onClick={() => onSelect("core")}
+                className="flex w-full items-center justify-between rounded-xl bg-[var(--bg-muted)] px-3 py-2 text-xs transition-colors hover:bg-[var(--bg-surface)] hover:ring-1 hover:ring-[var(--border-strong)]"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-slate-400" />
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    {t("nav.noActiveCore")}
+                  </span>
+                </div>
+                <Activity className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelect("core")}
+                className="w-full space-y-1.5 rounded-xl bg-[var(--bg-muted)] px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-surface)] hover:ring-1 hover:ring-[var(--border-strong)]"
+              >
+                {runningCores.length > 1 && (
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <span>{t("nav.activeCores")}</span>
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[var(--status-success)]">
+                      {t("nav.coresCount", { count: runningCores.length })}
+                    </span>
+                  </div>
+                )}
+                <div className="space-y-1">
+                  {runningCores.map((core) => (
+                    <div
+                      key={core.id}
+                      className="flex items-center justify-between gap-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="relative flex h-2 w-2 shrink-0">
+                          {core.tone === "emerald" && (
+                            <span className="beacon-ring absolute inline-flex h-full w-full rounded-full bg-emerald-400" />
+                          )}
+                          <span
+                            className={`relative inline-flex h-2 w-2 rounded-full ${
+                              core.tone === "amber" ? "bg-amber-500" : "bg-emerald-500"
+                            }`}
+                          />
+                        </span>
+                        <CoreIcon
+                          name={core.id}
+                          className={`h-3.5 w-3.5 shrink-0 ${CORE_THEME[core.id].iconColor}`}
+                        />
+                        <span className="truncate font-medium text-[var(--text-primary)]">
+                          {core.label}
+                        </span>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]">
+                        {core.flag && (
+                          <CountryFlag code={core.flag} className="h-2.5 w-3.5" />
+                        )}
+                        <span className="max-w-[78px] truncate tabular-nums">
+                          {core.detail}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelect("core")}
+              title={
+                !apiOnline
+                  ? t("nav.reconnecting")
+                  : anyActive
+                    ? runningCores.map((c) => `${c.label}: ${c.detail}`).join(" · ")
+                    : t("nav.noActiveCore")
+              }
+              className="relative flex w-full items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-2 text-xs transition-colors hover:border-[var(--border-strong)]"
+            >
+              <CoreIcon
+                name={primaryActiveCoreId}
+                className={`h-4 w-4 ${
+                  !apiOnline
+                    ? "text-amber-500"
+                    : anyActive
+                      ? CORE_THEME[primaryActiveCoreId].iconColor
+                      : "text-[var(--text-muted)]"
+                }`}
+              />
+              <span
+                className={`absolute top-1.5 right-2 h-2 w-2 rounded-full ${
+                  !apiOnline
+                    ? "bg-amber-500"
+                    : anyActive
+                      ? "bg-emerald-500"
+                      : "bg-slate-400"
+                }`}
+              />
+            </button>
           )}
 
           <button

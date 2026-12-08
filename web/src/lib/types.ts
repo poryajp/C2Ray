@@ -1139,6 +1139,8 @@ export type TestMode = "tcping" | "delay" | "speed";
 export interface TestProgressEvent {
   job_id: string;
   mode: TestMode;
+  single?: boolean;
+  profile_id?: number;
   completed: number;
   total: number;
   done: boolean;

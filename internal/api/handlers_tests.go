@@ -14,6 +14,7 @@ import (
 type runTestRequest struct {
 	Mode       tester.TestMode `json:"mode"`
 	ProfileIDs []int64         `json:"profile_ids"`
+	Single     bool            `json:"single,omitempty"`
 }
 
 func (s *Server) handleTestsRun(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +60,21 @@ func (s *Server) handleTestsRun(w http.ResponseWriter, r *http.Request) {
 	allMap := make(map[int64]model.Profile, len(allProfiles))
 	for _, p := range allProfiles {
 		allMap[p.ID] = p
+	}
+	if body.Single && len(targets) == 1 {
+		jobID, err := s.tester.StartSingleTest(body.Mode, targets[0], appSettings, allMap)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		s.proc.AppendLog("c2ray", "info", fmt.Sprintf("started single %s test on %s", body.Mode, targets[0].Remark))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"job_id": jobID,
+			"mode":   body.Mode,
+			"total":  1,
+			"single": true,
+		})
+		return
 	}
 	jobID, err := s.tester.StartJob(body.Mode, targets, appSettings, allMap)
 	if err != nil {

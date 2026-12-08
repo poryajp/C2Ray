@@ -5,7 +5,6 @@ import {
   ArrowUpDown,
   CheckCircle2,
   Code2,
-  Flame,
   Link2,
   RefreshCw,
   Search,
@@ -36,6 +35,7 @@ import type {
   FirefoxVPNWarpTestResult,
   Profile,
 } from "../lib/types";
+import { FirefoxVPNIcon } from "./CoreIcons";
 import { FirefoxAccountManager } from "./FirefoxAccountManager";
 import { CountryFlag, FlagText } from "./FlagText";
 import { Modal } from "./Modal";
@@ -307,7 +307,7 @@ export function FirefoxVPNGeneralSection({
             [
               { id: "fastest", label: t("firefoxvpn.modeFastest"), icon: Zap },
               { id: "recommended", label: t("firefoxvpn.modeRecommended"), icon: Star },
-              { id: "country", label: t("firefoxvpn.modeCountry"), icon: Flame },
+              { id: "country", label: t("firefoxvpn.modeCountry"), icon: FirefoxVPNIcon },
               { id: "server", label: t("firefoxvpn.modeServer"), icon: Server },
             ] as const
           ).map((item) => {

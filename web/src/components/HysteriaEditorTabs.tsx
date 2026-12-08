@@ -9,6 +9,7 @@ import {
   Upload,
 } from "lucide-react";
 import { type ChangeEvent } from "react";
+import { CORE_THEME } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type {
   HysteriaForwardEntry,
@@ -16,6 +17,7 @@ import type {
   HysteriaRealmConfig,
   HysteriaTUNConfig,
 } from "../lib/types";
+import { CoreIcon } from "./CoreIcons";
 import { useToast } from "./Toast";
 
 const TECH_INPUT_PROPS = {
@@ -60,11 +62,14 @@ export function HysteriaEngineSelector({
           onClick={() => onChangeHyCore("xray")}
           className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
             !isNative
-              ? "border-[var(--brand-primary)] bg-cyan-500/10 text-[var(--text-primary)]"
+              ? "border-cyan-500/60 bg-cyan-500/10 text-[var(--text-primary)]"
               : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          <div className="font-semibold">{t("hy.engineXray")}</div>
+          <div className="flex items-center gap-1.5 font-semibold">
+            <CoreIcon name="xray" className={`h-3.5 w-3.5 ${CORE_THEME.xray.iconColor}`} />
+            <span>{t("hy.engineXray")}</span>
+          </div>
           <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
             {t("hy.engineXrayDesc")}
           </div>
@@ -78,7 +83,10 @@ export function HysteriaEngineSelector({
               : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           }`}
         >
-          <div className="font-semibold">{t("hy.engineHysteria")}</div>
+          <div className="flex items-center gap-1.5 font-semibold">
+            <CoreIcon name="hysteria" className={`h-3.5 w-3.5 ${CORE_THEME.hysteria.iconColor}`} />
+            <span>{t("hy.engineHysteria")}</span>
+          </div>
           <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
             {t("hy.engineHysteriaDesc")}
           </div>

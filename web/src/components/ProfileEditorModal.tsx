@@ -3,16 +3,22 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
   Dices,
+  Layers,
   Link2,
+  Network,
   RefreshCw,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Wand2,
 } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   useCallback,
   useEffect,
@@ -20,10 +26,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
 import * as api from "../lib/api";
+import { CORE_THEME, getProfileCoreId } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type {
   AetherProfileConfig,
@@ -60,8 +68,10 @@ import {
   HysteriaExtraTabPanels,
   HysteriaGeneralSection,
 } from "./HysteriaEditorTabs";
+import { CoreIcon } from "./CoreIcons";
 import { FlagText } from "./FlagText";
 import { Modal } from "./Modal";
+import { ProtocolSelect } from "./ProtocolSelect";
 import { useToast } from "./Toast";
 
 interface ProfileEditorModalProps {
@@ -121,6 +131,24 @@ type EditorTab =
   | "ff_transport"
   | "ff_anticensor"
   | "ff_dns";
+
+function renderTabIcon(id: EditorTab) {
+  switch (id) {
+    case "general":
+      return <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />;
+    case "transport":
+    case "ff_transport":
+      return <Network className="h-3.5 w-3.5 shrink-0" />;
+    case "security":
+    case "ff_anticensor":
+      return <Shield className="h-3.5 w-3.5 shrink-0" />;
+    case "finalmask":
+      return <Layers className="h-3.5 w-3.5 shrink-0" />;
+    case "preview":
+    case "ff_dns":
+      return <Code2 className="h-3.5 w-3.5 shrink-0" />;
+  }
+}
 
 function isMozillaAllowedPort(port: number, udp: boolean): boolean {
   if (!udp) {
@@ -540,6 +568,11 @@ export function ProfileEditorModal({
 
   const [tab, setTab] = useState<EditorTab>("general");
   const [saving, setSaving] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const panelAnimRef = useRef<HTMLDivElement>(null);
+  const prevTabRef = useRef<EditorTab>("general");
+  const tabDirectionRef = useRef<number>(1);
 
   // General
   const [remark, setRemark] = useState("");
@@ -926,6 +959,11 @@ export function ProfileEditorModal({
   }, [open, editingProfile]);
 
   const isNativeHysteria = protocol === "hysteria2" && hyCore === "hysteria";
+  const activeCoreId = getProfileCoreId({
+    protocol,
+    settings: { hy_core: hyCore },
+  });
+  const activeCoreTheme = CORE_THEME[activeCoreId];
   const canTransport = supportsTransportTab(protocol);
   const canSecurity = supportsSecurityTab(protocol, network);
   const canReality = supportsReality(protocol, network);
@@ -1738,10 +1776,53 @@ export function ProfileEditorModal({
   }, [open, tab, loadOutboundPreview]);
 
   function selectTab(next: EditorTab) {
+    const prevIdx = tabItems.findIndex((i) => i.id === tab);
+    const nextIdx = tabItems.findIndex((i) => i.id === next);
+    if (prevIdx >= 0 && nextIdx >= 0 && nextIdx !== prevIdx) {
+      tabDirectionRef.current = nextIdx > prevIdx ? 1 : -1;
+    }
     setTab(next);
     const btn = tabRefs.current[next];
     btn?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
+
+  useEffect(() => {
+    if (!open) {
+      prevTabRef.current = tab;
+      return;
+    }
+    if (prevTabRef.current === tab) return;
+    prevTabRef.current = tab;
+
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
+
+    const el = panelAnimRef.current;
+    if (el && typeof el.animate === "function") {
+      el.getAnimations().forEach((a) => a.cancel());
+      if (prefersReducedMotion) {
+        el.animate([{ opacity: 0.72 }, { opacity: 1 }], {
+          duration: 90,
+          easing: "ease-out",
+          fill: "none",
+        });
+      } else {
+        const dx = tabDirectionRef.current * 18;
+        el.animate(
+          [
+            { opacity: 0, transform: `translate3d(${dx}px, 0, 0)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" },
+          ],
+          {
+            duration: 220,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "none",
+          },
+        );
+      }
+    }
+  }, [tab, open, prefersReducedMotion]);
 
   function handleTabKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const ids = tabItems.map((t) => t.id);
@@ -1939,6 +2020,11 @@ export function ProfileEditorModal({
     [dialerProxyID, relayCandidates],
   );
 
+  const activeTabIndex = Math.max(
+    0,
+    tabItems.findIndex((i) => i.id === tab),
+  );
+
   return (
     <Modal
       open={open}
@@ -1953,9 +2039,20 @@ export function ProfileEditorModal({
         )
       }
       subtitle={t("editor.subtitle")}
-      maxWidthClass="max-w-3xl"
+      maxWidthClass="max-w-[820px]"
+      dialogClassName="c2ray-dialog-fixed"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden"
+      accentBarClass={activeCoreTheme.topBar}
+      headerExtra={
+        <span
+          className={`hidden items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide transition-colors sm:inline-flex ${activeCoreTheme.badge}`}
+        >
+          <CoreIcon name={activeCoreId} className="h-3.5 w-3.5 shrink-0" />
+          <span>{activeCoreId}</span>
+        </span>
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
         <datalist id={fpTlsListId}>
           {FINGERPRINT_PRESETS_TLS.map((fp) => (
             <option key={fp} value={fp} />
@@ -1972,82 +2069,116 @@ export function ProfileEditorModal({
           ))}
         </datalist>
 
-        {/* Single-row scrollable accessible tablist */}
-        <div
-          role="tablist"
-          aria-label="Server editor sections"
-          onKeyDown={handleTabKeyDown}
-          className="c2ray-tablist"
-        >
-          {tabItems.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                ref={(el) => {
-                  tabRefs.current[item.id] = el;
-                }}
-                id={`${idPrefix}-tab-${item.id}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                tabIndex={active ? 0 : -1}
-                onClick={() => selectTab(item.id)}
-                className="c2ray-tab inline-flex items-center gap-1.5"
-              >
-                <span>{item.label}</span>
-                {item.badge && (
-                  <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--brand-primary)]">
-                    {item.badge}
+        {/* Pinned single-row scrollable animated tablist */}
+        <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 px-6 pt-1.5">
+          <div
+            role="tablist"
+            aria-label="Server editor sections"
+            onKeyDown={handleTabKeyDown}
+            style={{ "--tab-accent": activeCoreTheme.tabAccentVar } as CSSProperties}
+            className="c2ray-tablist c2ray-tablist-animated border-b-0"
+          >
+            {tabItems.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    tabRefs.current[item.id] = el;
+                  }}
+                  id={`${idPrefix}-tab-${item.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => selectTab(item.id)}
+                  className="c2ray-tab relative inline-flex items-center gap-1.5 rounded-t-xl px-3.5 py-2.5"
+                >
+                  {active && (
+                    <>
+                      <motion.span
+                        layoutId={`${idPrefix}-tab-bg`}
+                        aria-hidden="true"
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0.08 }
+                            : { type: "spring", stiffness: 460, damping: 36 }
+                        }
+                        className="absolute inset-x-0.5 inset-y-1 rounded-lg bg-[var(--bg-elevated)]/90 shadow-xs ring-1 ring-[var(--border-subtle)]"
+                      />
+                      <motion.span
+                        layoutId={`${idPrefix}-tab-underline`}
+                        aria-hidden="true"
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0.08 }
+                            : { type: "spring", stiffness: 520, damping: 38 }
+                        }
+                        style={{ borderColor: activeCoreTheme.tabAccentVar }}
+                        className="absolute inset-x-1 bottom-0 border-b-[3px]"
+                      />
+                    </>
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    {renderTabIcon(item.id)}
+                    <span>{item.label}</span>
+                    {item.badge && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${activeCoreTheme.badge}`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
                   </span>
-                )}
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
+        {/* Fixed-height scrollable tab content region */}
+        <div
+          ref={bodyScrollRef}
+          className="custom-scroll c2ray-editor-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-6 py-5"
+        >
+          <div ref={panelAnimRef}>
         {/* TAB 1: GENERAL */}
         <div
           role="tabpanel"
           aria-labelledby={`${idPrefix}-tab-general`}
           hidden={tab !== "general"}
         >
-          <div className="space-y-4 pt-1">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                {t("editor.remark")}
-                <input
-                  type="text"
-                  name="remark"
-                  value={remark}
-                  onChange={(e) => setRemark(e.target.value)}
-                  placeholder="My Xray Server"
-                  className="c2ray-input mt-1"
-                />
-              </label>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                {t("editor.protocol")}
-                <select
-                  name="protocol"
-                  value={protocol}
-                  onChange={(e) => handleProtocolChange(e.target.value)}
-                  className="c2ray-input mt-1"
-                >
-                  <option value="vless">VLESS</option>
-                  <option value="vmess">VMess</option>
-                  <option value="trojan">Trojan</option>
-                  <option value="shadowsocks">Shadowsocks (incl. 2022)</option>
-                  <option value="hysteria2">Hysteria2</option>
-                  <option value="wireguard">WireGuard (Xray)</option>
-                  <option value="aether">Aether (WARP / MASQUE)</option>
-                  <option value="psiphon">Psiphon (psiphon-tunnel-core)</option>
-                  <option value="dnstunnel">DNS Tunnel (Cotten / Master / Storm / Soar)</option>
-                  <option value="firefoxvpn">Firefox VPN (arman-vpn-core)</option>
-                  <option value="socks">SOCKS5</option>
-                  <option value="http">HTTP / HTTPS</option>
-                  <option value="custom">Custom Full Xray JSON</option>
-                </select>
-              </label>
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/55 p-3.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("editor.remark")}
+                  <input
+                    type="text"
+                    name="remark"
+                    value={remark}
+                    onChange={(e) => setRemark(e.target.value)}
+                    placeholder="My Xray Server"
+                    className="c2ray-input mt-1"
+                  />
+                </label>
+                <div className="block text-xs font-medium text-[var(--text-secondary)]">
+                  <span className="flex items-center justify-between gap-2">
+                    <span>{t("editor.protocol")}</span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase ${activeCoreTheme.badge}`}
+                    >
+                      <CoreIcon name={activeCoreId} className="h-3 w-3" />
+                      <span>{activeCoreId}</span>
+                    </span>
+                  </span>
+                  <ProtocolSelect
+                    value={protocol}
+                    onChange={handleProtocolChange}
+                    ariaLabel={t("editor.protocol")}
+                  />
+                </div>
+              </div>
             </div>
 
             {protocol === "hysteria2" && (
@@ -3976,7 +4107,7 @@ export function ProfileEditorModal({
                 </div>
               )}
 
-              <pre className="custom-scroll max-h-[340px] overflow-auto rounded-2xl border border-[var(--border-subtle)] bg-slate-950/90 p-4 font-mono text-[11px] leading-relaxed text-cyan-100">
+              <pre className="custom-scroll max-h-[430px] overflow-auto rounded-2xl border border-[var(--border-subtle)] bg-slate-950/90 p-4 font-mono text-[11px] leading-relaxed text-cyan-100">
                 {loadingPreview
                   ? t("editor.generatingJson")
                   : previewJSON || t("editor.noPreview")}
@@ -3984,22 +4115,56 @@ export function ProfileEditorModal({
             </div>
           </div>
         )}
+          </div>
+        </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)]"
-          >
-            {t("common.cancel")}
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 px-5 py-2 text-xs font-semibold text-white shadow-md shadow-cyan-500/15 disabled:opacity-60"
-          >
-            {saving ? t("common.saving") : t("editor.saveServerBtn")}
-          </button>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-6 py-3.5">
+          <div>
+            {tabItems.length > 1 && (
+              <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/70 p-0.5">
+                <button
+                  type="button"
+                  disabled={activeTabIndex <= 0}
+                  onClick={() => selectTab(tabItems[activeTabIndex - 1].id)}
+                  title={t("editor.prevTab")}
+                  aria-label={t("editor.prevTab")}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="px-1.5 text-[11px] font-semibold tabular-nums text-[var(--text-muted)]">
+                  {activeTabIndex + 1} / {tabItems.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={activeTabIndex >= tabItems.length - 1}
+                  onClick={() => selectTab(tabItems[activeTabIndex + 1].id)}
+                  title={t("editor.nextTab")}
+                  aria-label={t("editor.nextTab")}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-35"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className={`rounded-xl px-5 py-2 text-xs font-semibold transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${activeCoreTheme.buttonGradient}`}
+            >
+              {saving ? t("common.saving") : t("editor.saveServerBtn")}
+            </button>
+          </div>
         </div>
       </form>
     </Modal>

@@ -4,13 +4,14 @@ import {
   Copy,
   Link2,
   RefreshCw,
-  Shield,
   Terminal,
   Upload,
 } from "lucide-react";
 import { type ChangeEvent, useState } from "react";
+import { CORE_THEME } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
 import type { Profile, PsiphonProfileConfig } from "../lib/types";
+import { CoreIcon } from "./CoreIcons";
 import { CountryFlag, FlagText } from "./FlagText";
 import { useToast } from "./Toast";
 
@@ -719,7 +720,8 @@ export function PsiphonChainAndPreview({
                 <FlagText text={selectedRelay.remark} />
               </span>
               <ArrowRight className="h-3 w-3 text-[var(--brand-primary)]" />
-              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-700 dark:text-sky-300">
+              <span className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${CORE_THEME.psiphon.badge}`}>
+                <CoreIcon name="psiphon" className="h-3 w-3" />
                 Psiphon{cfg.region ? ` (${cfg.region})` : ""}
               </span>
               <ArrowRight className="h-3 w-3 text-[var(--brand-primary)]" />
@@ -736,7 +738,7 @@ export function PsiphonChainAndPreview({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
-            <Terminal className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <Terminal className={`h-4 w-4 ${CORE_THEME.psiphon.iconColor}`} />
             <span>
               {t("psi.previewTitle")}
               {previewMode ? ` (${previewMode})` : ""}
@@ -842,10 +844,10 @@ export function AetherPsiphonSection({
   ];
 
   return (
-    <div className="space-y-3 rounded-2xl border border-sky-500/25 bg-sky-500/5 p-3.5">
+    <div className="space-y-3 rounded-2xl border border-pink-500/25 bg-pink-500/5 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Shield className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+          <CoreIcon name="psiphon" className={`h-4 w-4 ${CORE_THEME.psiphon.iconColor}`} />
           <div>
             <h4 className="text-xs font-semibold text-[var(--text-primary)]">
               {t("psi.aetherSectionTitle")}
@@ -873,7 +875,7 @@ export function AetherPsiphonSection({
               onClick={() => onChangePsiphonMode(m.id === "off" ? "" : m.id)}
               className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                 active
-                  ? "border-sky-500/60 bg-sky-500/15 text-[var(--text-primary)]"
+                  ? "border-pink-500/60 bg-pink-500/15 text-[var(--text-primary)]"
                   : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >

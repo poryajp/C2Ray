@@ -46,6 +46,8 @@ const (
 type ProgressEvent struct {
 	JobID      string            `json:"job_id"`
 	Mode       TestMode          `json:"mode"`
+	Single     bool              `json:"single,omitempty"`
+	ProfileID  int64             `json:"profile_id,omitempty"`
 	Completed  int               `json:"completed"`
 	Total      int               `json:"total"`
 	Done       bool              `json:"done"`
@@ -53,6 +55,14 @@ type ProgressEvent struct {
 	Live       bool              `json:"live,omitempty"`
 	ClearedIDs []int64           `json:"cleared_ids,omitempty"`
 	Result     *model.TestResult `json:"result,omitempty"`
+}
+
+type singleJobState struct {
+	key       string
+	profileID int64
+	mode      TestMode
+	cancel    context.CancelFunc
+	doneCnt   atomic.Int32
 }
 
 // JobStatus summarizes whether a batch test job is currently running.
@@ -98,12 +108,15 @@ type Runner struct {
 	ffvpnActiveFn     func() (int64, int, bool)
 	tunBypassFn       func() tun.BypassInfo
 
-	cancel  context.CancelFunc
-	running bool
-	jobID   string
-	mode    TestMode
-	doneCnt atomic.Int32
-	total   int
+	cancel      context.CancelFunc
+	running     bool
+	jobID       string
+	mode        TestMode
+	doneCnt     atomic.Int32
+	total       int
+	seq         atomic.Uint64
+	singleJobs  map[string]*singleJobState
+	singleByKey map[string]string
 }
 
 // ConfigureAether enables Real Delay & Speed testing for Aether profiles.
@@ -189,12 +202,50 @@ func NewRunner(
 	onEvent func(ProgressEvent),
 ) *Runner {
 	return &Runner{
-		repo:      repo,
-		binPathFn: binPathFn,
-		assetsDir: assetsDir,
-		tmpDir:    tmpDir,
-		onEvent:   onEvent,
+		repo:        repo,
+		binPathFn:   binPathFn,
+		assetsDir:   assetsDir,
+		tmpDir:      tmpDir,
+		onEvent:     onEvent,
+		singleJobs:  make(map[string]*singleJobState),
+		singleByKey: make(map[string]string),
 	}
+}
+
+func (r *Runner) uniqueStamp() string {
+	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), r.seq.Add(1))
+}
+
+func (r *Runner) ensureSingleMapsLocked() {
+	if r.singleJobs == nil {
+		r.singleJobs = make(map[string]*singleJobState)
+	}
+	if r.singleByKey == nil {
+		r.singleByKey = make(map[string]string)
+	}
+}
+
+func (r *Runner) getSingleJob(jobID string) *singleJobState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.singleJobs == nil {
+		return nil
+	}
+	return r.singleJobs[jobID]
+}
+
+func (r *Runner) jobDoneCount(jobID string) int {
+	if sj := r.getSingleJob(jobID); sj != nil {
+		return int(sj.doneCnt.Load())
+	}
+	return int(r.doneCnt.Load())
+}
+
+func (r *Runner) incJobDone(jobID string) int {
+	if sj := r.getSingleJob(jobID); sj != nil {
+		return int(sj.doneCnt.Add(1))
+	}
+	return int(r.doneCnt.Add(1))
 }
 
 // Status returns the active test job status.
@@ -221,6 +272,159 @@ func (r *Runner) Cancel() bool {
 	return true
 }
 
+func (r *Runner) validateBinaries(mode TestMode, profiles []model.Profile, profMap map[int64]model.Profile) error {
+	if mode != ModeDelay && mode != ModeSpeed {
+		return nil
+	}
+	hasXray := false
+	hasAether := false
+	hasHysteria := false
+	hasFirefoxVPN := false
+	dnsEnginesNeeded := map[string]bool{}
+	for _, p := range profiles {
+		if p.IsCustom {
+			continue
+		}
+		if strings.EqualFold(p.Protocol, "aether") {
+			hasAether = true
+			if p.Settings.DialerProxyID != nil && *p.Settings.DialerProxyID > 0 {
+				if up, ok := profMap[*p.Settings.DialerProxyID]; ok && !up.IsCustom && !strings.EqualFold(up.Protocol, "aether") {
+					hasXray = true
+				}
+			}
+		} else if model.IsFirefoxVPNProfile(p) {
+			hasFirefoxVPN = true
+			if p.Settings.DialerProxyID != nil && *p.Settings.DialerProxyID > 0 {
+				if up, ok := profMap[*p.Settings.DialerProxyID]; ok && !up.IsCustom && !model.IsFirefoxVPNProfile(up) &&
+					!strings.EqualFold(up.Protocol, "aether") && !model.IsNativeHysteriaProfile(up) && !model.IsDNSTunnelProfile(up) && !model.IsPsiphonProtocol(up.Protocol) {
+					hasXray = true
+				}
+			}
+		} else if model.IsNativeHysteriaProfile(p) {
+			hasHysteria = true
+		} else if model.IsDNSTunnelProfile(p) {
+			if p.Settings.DNSTunnel != nil {
+				eng := dnstunnel.NormalizeEngine(p.Settings.DNSTunnel.Engine)
+				if eng != dnstunnel.EngineSoar {
+					dnsEnginesNeeded[eng] = true
+				}
+			}
+		} else {
+			hasXray = true
+			if findAetherRelayHop(p, profMap) != nil {
+				hasAether = true
+			}
+			if findHysteriaRelayHop(p, profMap) != nil {
+				hasHysteria = true
+			}
+			if findFirefoxVPNRelayHop(p, profMap) != nil {
+				hasFirefoxVPN = true
+			}
+		}
+	}
+	if hasXray {
+		if r.binPathFn == nil {
+			return errors.New("xray binary path unavailable")
+		}
+		if _, err := os.Stat(r.binPathFn()); err != nil {
+			return errors.New("xray binary is not installed; install it in Core tab first")
+		}
+	}
+	if hasAether {
+		r.mu.Lock()
+		aBinFn := r.aetherBinFn
+		r.mu.Unlock()
+		if aBinFn == nil {
+			return errors.New("aether binary path unavailable")
+		}
+		if _, err := os.Stat(aBinFn()); err != nil {
+			return errors.New("aether binary is not installed; install it in Core tab first")
+		}
+	}
+	if hasHysteria {
+		r.mu.Lock()
+		hBinFn := r.hysteriaBinFn
+		r.mu.Unlock()
+		if hBinFn == nil {
+			return errors.New("hysteria binary path unavailable")
+		}
+		if _, err := os.Stat(hBinFn()); err != nil {
+			return errors.New("hysteria binary is not installed; install it in Core tab first")
+		}
+	}
+	if hasFirefoxVPN {
+		r.mu.Lock()
+		ffBinFn := r.ffvpnBinFn
+		r.mu.Unlock()
+		if ffBinFn == nil {
+			return errors.New("firefoxvpn binary path unavailable")
+		}
+		if _, err := os.Stat(ffBinFn()); err != nil {
+			return errors.New("Firefox VPN core binary is not installed; install it in Core tab first")
+		}
+	}
+	if len(dnsEnginesNeeded) > 0 {
+		r.mu.Lock()
+		dBinFn := r.dnsTunnelBinFn
+		r.mu.Unlock()
+		if dBinFn == nil {
+			return errors.New("dnstunnel binary path unavailable")
+		}
+		for eng := range dnsEnginesNeeded {
+			if _, err := os.Stat(dBinFn(eng)); err != nil {
+				return fmt.Errorf("%s binary is not installed; install it in Core tab first", eng)
+			}
+		}
+	}
+	return nil
+}
+
+// StartSingleTest runs an isolated test for a single server concurrently with any other single or batch tests.
+func (r *Runner) StartSingleTest(mode TestMode, profile model.Profile, settings model.AppSettings, allProfiles ...map[int64]model.Profile) (string, error) {
+	var profMap map[int64]model.Profile
+	if len(allProfiles) > 0 {
+		profMap = allProfiles[0]
+	}
+	if err := r.validateBinaries(mode, []model.Profile{profile}, profMap); err != nil {
+		return "", err
+	}
+
+	key := fmt.Sprintf("%d:%s", profile.ID, mode)
+	r.mu.Lock()
+	r.ensureSingleMapsLocked()
+	if _, exists := r.singleByKey[key]; exists {
+		r.mu.Unlock()
+		return "", errors.New("test already running for this server")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	jobID := "single-" + r.uniqueStamp()
+	r.singleJobs[jobID] = &singleJobState{
+		key:       key,
+		profileID: profile.ID,
+		mode:      mode,
+		cancel:    cancel,
+	}
+	r.singleByKey[key] = jobID
+	r.mu.Unlock()
+
+	targetIDs := []int64{profile.ID}
+	if r.repo != nil {
+		_ = r.repo.ClearMode(context.Background(), string(mode), targetIDs)
+	}
+	r.emit(ProgressEvent{
+		JobID:      jobID,
+		Mode:       mode,
+		Single:     true,
+		ProfileID:  profile.ID,
+		Completed:  0,
+		Total:      1,
+		ClearedIDs: targetIDs,
+	})
+
+	go r.executeSingleJob(ctx, jobID, key, mode, profile, settings, profMap)
+	return jobID, nil
+}
+
 // StartJob launches a batch test asynchronously across profiles.
 // Optional allProfiles map resolves Chain Proxy (dialerProxy) relay hops during Real Delay & Speed tests.
 func (r *Runner) StartJob(mode TestMode, profiles []model.Profile, settings model.AppSettings, allProfiles ...map[int64]model.Profile) (string, error) {
@@ -233,107 +437,8 @@ func (r *Runner) StartJob(mode TestMode, profiles []model.Profile, settings mode
 		profMap = allProfiles[0]
 	}
 
-	if mode == ModeDelay || mode == ModeSpeed {
-		hasXray := false
-		hasAether := false
-		hasHysteria := false
-		hasFirefoxVPN := false
-		dnsEnginesNeeded := map[string]bool{}
-		for _, p := range profiles {
-			if p.IsCustom {
-				continue
-			}
-			if strings.EqualFold(p.Protocol, "aether") {
-				hasAether = true
-				if p.Settings.DialerProxyID != nil && *p.Settings.DialerProxyID > 0 {
-					if up, ok := profMap[*p.Settings.DialerProxyID]; ok && !up.IsCustom && !strings.EqualFold(up.Protocol, "aether") {
-						hasXray = true
-					}
-				}
-			} else if model.IsFirefoxVPNProfile(p) {
-				hasFirefoxVPN = true
-				if p.Settings.DialerProxyID != nil && *p.Settings.DialerProxyID > 0 {
-					if up, ok := profMap[*p.Settings.DialerProxyID]; ok && !up.IsCustom && !model.IsFirefoxVPNProfile(up) &&
-						!strings.EqualFold(up.Protocol, "aether") && !model.IsNativeHysteriaProfile(up) && !model.IsDNSTunnelProfile(up) && !model.IsPsiphonProtocol(up.Protocol) {
-						hasXray = true
-					}
-				}
-			} else if model.IsNativeHysteriaProfile(p) {
-				hasHysteria = true
-			} else if model.IsDNSTunnelProfile(p) {
-				if p.Settings.DNSTunnel != nil {
-					eng := dnstunnel.NormalizeEngine(p.Settings.DNSTunnel.Engine)
-					if eng != dnstunnel.EngineSoar {
-						dnsEnginesNeeded[eng] = true
-					}
-				}
-			} else {
-				hasXray = true
-				if findAetherRelayHop(p, profMap) != nil {
-					hasAether = true
-				}
-				if findHysteriaRelayHop(p, profMap) != nil {
-					hasHysteria = true
-				}
-				if findFirefoxVPNRelayHop(p, profMap) != nil {
-					hasFirefoxVPN = true
-				}
-			}
-		}
-		if hasXray {
-			if r.binPathFn == nil {
-				return "", errors.New("xray binary path unavailable")
-			}
-			if _, err := os.Stat(r.binPathFn()); err != nil {
-				return "", errors.New("xray binary is not installed; install it in Core tab first")
-			}
-		}
-		if hasAether {
-			r.mu.Lock()
-			aBinFn := r.aetherBinFn
-			r.mu.Unlock()
-			if aBinFn == nil {
-				return "", errors.New("aether binary path unavailable")
-			}
-			if _, err := os.Stat(aBinFn()); err != nil {
-				return "", errors.New("aether binary is not installed; install it in Core tab first")
-			}
-		}
-		if hasHysteria {
-			r.mu.Lock()
-			hBinFn := r.hysteriaBinFn
-			r.mu.Unlock()
-			if hBinFn == nil {
-				return "", errors.New("hysteria binary path unavailable")
-			}
-			if _, err := os.Stat(hBinFn()); err != nil {
-				return "", errors.New("hysteria binary is not installed; install it in Core tab first")
-			}
-		}
-		if hasFirefoxVPN {
-			r.mu.Lock()
-			ffBinFn := r.ffvpnBinFn
-			r.mu.Unlock()
-			if ffBinFn == nil {
-				return "", errors.New("firefoxvpn binary path unavailable")
-			}
-			if _, err := os.Stat(ffBinFn()); err != nil {
-				return "", errors.New("Firefox VPN core binary is not installed; install it in Core tab first")
-			}
-		}
-		if len(dnsEnginesNeeded) > 0 {
-			r.mu.Lock()
-			dBinFn := r.dnsTunnelBinFn
-			r.mu.Unlock()
-			if dBinFn == nil {
-				return "", errors.New("dnstunnel binary path unavailable")
-			}
-			for eng := range dnsEnginesNeeded {
-				if _, err := os.Stat(dBinFn(eng)); err != nil {
-					return "", fmt.Errorf("%s binary is not installed; install it in Core tab first", eng)
-				}
-			}
-		}
+	if err := r.validateBinaries(mode, profiles, profMap); err != nil {
+		return "", err
 	}
 
 	r.mu.Lock()
@@ -342,7 +447,7 @@ func (r *Runner) StartJob(mode TestMode, profiles []model.Profile, settings mode
 		return "", errors.New("another test job is already running")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	jobID := fmt.Sprintf("job-%d", time.Now().UnixNano())
+	jobID := "job-" + r.uniqueStamp()
 	r.running = true
 	r.cancel = cancel
 	r.jobID = jobID
@@ -486,14 +591,7 @@ func findFirefoxVPNRelayHop(p model.Profile, allProfiles map[int64]model.Profile
 	return nil
 }
 
-func (r *Runner) executeJob(ctx context.Context, jobID string, mode TestMode, profiles []model.Profile, settings model.AppSettings, allProfiles map[int64]model.Profile) {
-	defer func() {
-		r.mu.Lock()
-		r.running = false
-		r.cancel = nil
-		r.mu.Unlock()
-	}()
-
+func (r *Runner) dispatchMode(ctx context.Context, jobID string, mode TestMode, profiles []model.Profile, settings model.AppSettings, allProfiles map[int64]model.Profile) {
 	switch mode {
 	case ModeTCPing:
 		r.runTCPingBatch(ctx, jobID, profiles, settings)
@@ -562,6 +660,45 @@ func (r *Runner) executeJob(ctx context.Context, jobID string, mode TestMode, pr
 			r.runFirefoxVPNBatch(ctx, jobID, mode, firefoxVPNProfiles, len(profiles), settings, allProfiles)
 		}
 	}
+}
+
+func (r *Runner) executeSingleJob(ctx context.Context, jobID, key string, mode TestMode, profile model.Profile, settings model.AppSettings, allProfiles map[int64]model.Profile) {
+	defer func() {
+		r.mu.Lock()
+		if sj := r.singleJobs[jobID]; sj != nil && sj.cancel != nil {
+			sj.cancel()
+		}
+		delete(r.singleJobs, jobID)
+		if cur, ok := r.singleByKey[key]; ok && cur == jobID {
+			delete(r.singleByKey, key)
+		}
+		r.mu.Unlock()
+	}()
+
+	r.dispatchMode(ctx, jobID, mode, []model.Profile{profile}, settings, allProfiles)
+
+	cancelled := ctx.Err() != nil
+	r.emit(ProgressEvent{
+		JobID:     jobID,
+		Mode:      mode,
+		Single:    true,
+		ProfileID: profile.ID,
+		Completed: r.jobDoneCount(jobID),
+		Total:     1,
+		Done:      true,
+		Cancelled: cancelled,
+	})
+}
+
+func (r *Runner) executeJob(ctx context.Context, jobID string, mode TestMode, profiles []model.Profile, settings model.AppSettings, allProfiles map[int64]model.Profile) {
+	defer func() {
+		r.mu.Lock()
+		r.running = false
+		r.cancel = nil
+		r.mu.Unlock()
+	}()
+
+	r.dispatchMode(ctx, jobID, mode, profiles, settings, allProfiles)
 
 	cancelled := ctx.Err() != nil
 	r.emit(ProgressEvent{
@@ -764,7 +901,7 @@ func (r *Runner) runXrayChunk(ctx context.Context, jobID string, mode TestMode, 
 		}
 
 		_ = os.MkdirAll(r.tmpDir, 0o755)
-		cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("batch-test-%d.json", time.Now().UnixNano()))
+		cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("batch-test-%s.json", r.uniqueStamp()))
 		if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
 			for _, p := range testable {
 				r.saveAndEmit(jobID, mode, total, failedResult(p.ID, mode, "write test config failed: "+shortErr(err)))
@@ -867,7 +1004,9 @@ func (r *Runner) runXrayChunk(ctx context.Context, jobID string, mode TestMode, 
 						r.emit(ProgressEvent{
 							JobID:     jobID,
 							Mode:      ModeSpeed,
-							Completed: int(r.doneCnt.Load()),
+							Single:    r.getSingleJob(jobID) != nil,
+							ProfileID: p.ID,
+							Completed: r.jobDoneCount(jobID),
 							Total:     total,
 							Live:      true,
 							Result: &model.TestResult{
@@ -1027,7 +1166,7 @@ func (r *Runner) testXrayOverAetherProfile(
 	}
 
 	_ = os.MkdirAll(r.tmpDir, 0o755)
-	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("chain-test-%d.json", time.Now().UnixNano()))
+	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("chain-test-%s.json", r.uniqueStamp()))
 	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
 		return failedResult(p.ID, mode, err.Error())
 	}
@@ -1055,14 +1194,16 @@ func (r *Runner) testXrayOverAetherProfile(
 		r.emit(ProgressEvent{
 			JobID:     jobID,
 			Mode:      ModeSpeed,
-			Completed: int(r.doneCnt.Load()),
+			Single:    r.getSingleJob(jobID) != nil,
+			ProfileID: p.ID,
+			Completed: r.jobDoneCount(jobID),
 			Total:     total,
 			Live:      true,
 			Result: &model.TestResult{
 				ProfileID: p.ID,
 				SpeedMbps: &v,
 				TestedAt:  time.Now().UTC(),
-			},
+							},
 		})
 	})
 }
@@ -1119,7 +1260,9 @@ func (r *Runner) testSingleAetherProfile(
 			r.emit(ProgressEvent{
 				JobID:     jobID,
 				Mode:      ModeSpeed,
-				Completed: int(r.doneCnt.Load()),
+				Single:    r.getSingleJob(jobID) != nil,
+				ProfileID: p.ID,
+				Completed: r.jobDoneCount(jobID),
 				Total:     total,
 				Live:      true,
 				Result: &model.TestResult{
@@ -1164,7 +1307,7 @@ func (r *Runner) testSingleAetherProfile(
 				if upPorts, err := allocateFreePorts(1); err == nil {
 					if upBytes, err := xraycfg.GenerateTestConfigWithBypass([]model.Profile{upProf}, settings, upPorts, bypass, allProfiles); err == nil {
 						_ = os.MkdirAll(r.tmpDir, 0o755)
-						upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("aether-up-test-%d.json", time.Now().UnixNano()))
+						upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("aether-up-test-%s.json", r.uniqueStamp()))
 						if err := os.WriteFile(upCfgPath, upBytes, 0o600); err == nil {
 							var upCtx context.Context
 							upCtx, upCancel = context.WithCancel(ctx)
@@ -1319,7 +1462,9 @@ func (r *Runner) testSinglePsiphonProfile(
 			r.emit(ProgressEvent{
 				JobID:     jobID,
 				Mode:      ModeSpeed,
-				Completed: int(r.doneCnt.Load()),
+				Single:    r.getSingleJob(jobID) != nil,
+				ProfileID: p.ID,
+				Completed: r.jobDoneCount(jobID),
 				Total:     total,
 				Live:      true,
 				Result: &model.TestResult{
@@ -1387,7 +1532,7 @@ func (r *Runner) testSinglePsiphonProfile(
 						if upPorts, err := allocateFreePorts(1); err == nil {
 							if upBytes, err := xraycfg.GenerateTestConfigWithBypass([]model.Profile{upProf}, settings, upPorts, bypass, allProfiles); err == nil {
 								_ = os.MkdirAll(r.tmpDir, 0o755)
-								upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("psiphon-up-test-%d.json", time.Now().UnixNano()))
+								upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("psiphon-up-test-%s.json", r.uniqueStamp()))
 								if err := os.WriteFile(upCfgPath, upBytes, 0o600); err == nil {
 									var upCtx context.Context
 									upCtx, upCancel = context.WithCancel(ctx)
@@ -1414,7 +1559,7 @@ func (r *Runner) testSinglePsiphonProfile(
 		return failedResult(p.ID, mode, err.Error())
 	}
 	socksPort := ports[0]
-	testStateDir := filepath.Join(psiphonDir, fmt.Sprintf("test-%d", time.Now().UnixNano()))
+	testStateDir := filepath.Join(psiphonDir, fmt.Sprintf("test-%s", r.uniqueStamp()))
 	_ = os.MkdirAll(testStateDir, 0o755)
 	defer os.RemoveAll(testStateDir)
 	seedPsiphonTestDB(psiphonDir, testStateDir)
@@ -1537,7 +1682,7 @@ func (r *Runner) testXrayOverPsiphonProfile(
 			return failedResult(p.ID, mode, err.Error())
 		}
 		pPort = ports[0]
-		testStateDir := filepath.Join(psiphonDir, fmt.Sprintf("relay-test-%d", time.Now().UnixNano()))
+		testStateDir := filepath.Join(psiphonDir, fmt.Sprintf("relay-test-%s", r.uniqueStamp()))
 		_ = os.MkdirAll(testStateDir, 0o755)
 		defer os.RemoveAll(testStateDir)
 		seedPsiphonTestDB(psiphonDir, testStateDir)
@@ -1609,7 +1754,7 @@ func (r *Runner) testXrayOverPsiphonProfile(
 	}
 
 	_ = os.MkdirAll(r.tmpDir, 0o755)
-	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("psi-chain-test-%d.json", time.Now().UnixNano()))
+	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("psi-chain-test-%s.json", r.uniqueStamp()))
 	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
 		return failedResult(p.ID, mode, err.Error())
 	}
@@ -1637,14 +1782,16 @@ func (r *Runner) testXrayOverPsiphonProfile(
 		r.emit(ProgressEvent{
 			JobID:     jobID,
 			Mode:      ModeSpeed,
-			Completed: int(r.doneCnt.Load()),
+			Single:    r.getSingleJob(jobID) != nil,
+			ProfileID: p.ID,
+			Completed: r.jobDoneCount(jobID),
 			Total:     total,
 			Live:      true,
 			Result: &model.TestResult{
 				ProfileID: p.ID,
 				SpeedMbps: &v,
 				TestedAt:  time.Now().UTC(),
-			},
+							},
 		})
 	})
 }
@@ -1743,7 +1890,7 @@ func (r *Runner) testXrayOverHysteriaProfile(
 			return failedResult(p.ID, mode, shortErr(err))
 		}
 		_ = os.MkdirAll(r.tmpDir, 0o755)
-		tmpCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("hysteria-test-%d.yaml", time.Now().UnixNano()))
+		tmpCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("hysteria-test-%s.yaml", r.uniqueStamp()))
 		if err := os.WriteFile(tmpCfgPath, []byte(yamlStr), 0o600); err != nil {
 			return failedResult(p.ID, mode, err.Error())
 		}
@@ -1779,7 +1926,7 @@ func (r *Runner) testXrayOverHysteriaProfile(
 	}
 
 	_ = os.MkdirAll(r.tmpDir, 0o755)
-	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("chain-test-%d.json", time.Now().UnixNano()))
+	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("chain-test-%s.json", r.uniqueStamp()))
 	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
 		return failedResult(p.ID, mode, err.Error())
 	}
@@ -1807,14 +1954,16 @@ func (r *Runner) testXrayOverHysteriaProfile(
 		r.emit(ProgressEvent{
 			JobID:     jobID,
 			Mode:      ModeSpeed,
-			Completed: int(r.doneCnt.Load()),
+			Single:    r.getSingleJob(jobID) != nil,
+			ProfileID: p.ID,
+			Completed: r.jobDoneCount(jobID),
 			Total:     total,
 			Live:      true,
 			Result: &model.TestResult{
 				ProfileID: p.ID,
 				SpeedMbps: &v,
 				TestedAt:  time.Now().UTC(),
-			},
+							},
 		})
 	})
 }
@@ -1869,7 +2018,9 @@ func (r *Runner) testSingleHysteriaProfile(
 			r.emit(ProgressEvent{
 				JobID:     jobID,
 				Mode:      ModeSpeed,
-				Completed: int(r.doneCnt.Load()),
+				Single:    r.getSingleJob(jobID) != nil,
+				ProfileID: p.ID,
+				Completed: r.jobDoneCount(jobID),
 				Total:     total,
 				Live:      true,
 				Result: &model.TestResult{
@@ -1913,7 +2064,7 @@ func (r *Runner) testSingleHysteriaProfile(
 	}
 
 	_ = os.MkdirAll(r.tmpDir, 0o755)
-	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("hysteria-test-%d.yaml", time.Now().UnixNano()))
+	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("hysteria-test-%s.yaml", r.uniqueStamp()))
 	if err := os.WriteFile(cfgPath, []byte(yamlStr), 0o600); err != nil {
 		return failedResult(p.ID, mode, err.Error())
 	}
@@ -1994,7 +2145,9 @@ func (r *Runner) testSingleDNSTunnelProfile(
 			r.emit(ProgressEvent{
 				JobID:     jobID,
 				Mode:      ModeSpeed,
-				Completed: int(r.doneCnt.Load()),
+				Single:    r.getSingleJob(jobID) != nil,
+				ProfileID: p.ID,
+				Completed: r.jobDoneCount(jobID),
 				Total:     total,
 				Live:      true,
 				Result: &model.TestResult{
@@ -2410,10 +2563,12 @@ func (r *Runner) saveAndEmit(jobID string, mode TestMode, total int, tr model.Te
 	if r.repo != nil {
 		_ = r.repo.Upsert(context.Background(), tr)
 	}
-	done := int(r.doneCnt.Add(1))
+	done := r.incJobDone(jobID)
 	r.emit(ProgressEvent{
 		JobID:     jobID,
 		Mode:      mode,
+		Single:    r.getSingleJob(jobID) != nil,
+		ProfileID: tr.ProfileID,
 		Completed: done,
 		Total:     total,
 		Result:    &tr,
@@ -2655,7 +2810,9 @@ func (r *Runner) testSingleFirefoxVPNProfile(
 			r.emit(ProgressEvent{
 				JobID:     jobID,
 				Mode:      ModeSpeed,
-				Completed: int(r.doneCnt.Load()),
+				Single:    r.getSingleJob(jobID) != nil,
+				ProfileID: p.ID,
+				Completed: r.jobDoneCount(jobID),
 				Total:     total,
 				Live:      true,
 				Result: &model.TestResult{
@@ -2730,7 +2887,7 @@ func (r *Runner) testSingleFirefoxVPNProfile(
 						if upPorts, err := allocateFreePorts(1); err == nil {
 							if upBytes, err := xraycfg.GenerateTestConfigWithBypass([]model.Profile{upProf}, settings, upPorts, bypass, allProfiles); err == nil {
 								_ = os.MkdirAll(r.tmpDir, 0o755)
-								upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-up-test-%d.json", time.Now().UnixNano()))
+								upCfgPath = filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-up-test-%s.json", r.uniqueStamp()))
 								if err := os.WriteFile(upCfgPath, upBytes, 0o600); err == nil {
 									var upCtx context.Context
 									upCtx, upCancel = context.WithCancel(ctx)
@@ -2759,7 +2916,7 @@ func (r *Runner) testSingleFirefoxVPNProfile(
 	socksPort, apiPort := ports[0], ports[1]
 
 	_ = os.MkdirAll(r.tmpDir, 0o755)
-	testDir := filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-test-%d", time.Now().UnixNano()))
+	testDir := filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-test-%s", r.uniqueStamp()))
 	if err := os.MkdirAll(testDir, 0o755); err != nil {
 		return failedResult(p.ID, mode, shortErr(err))
 	}
@@ -2868,7 +3025,7 @@ func (r *Runner) testXrayOverFirefoxVPNProfile(
 		ffPort = ports[0]
 		apiPort := ports[1]
 		_ = os.MkdirAll(r.tmpDir, 0o755)
-		testDir := filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-relay-%d", time.Now().UnixNano()))
+		testDir := filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-relay-%s", r.uniqueStamp()))
 		if err := os.MkdirAll(testDir, 0o755); err != nil {
 			return failedResult(p.ID, mode, shortErr(err))
 		}
@@ -2927,7 +3084,7 @@ func (r *Runner) testXrayOverFirefoxVPNProfile(
 	}
 
 	_ = os.MkdirAll(r.tmpDir, 0o755)
-	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-chain-test-%d.json", time.Now().UnixNano()))
+	cfgPath := filepath.Join(r.tmpDir, fmt.Sprintf("ffvpn-chain-test-%s.json", r.uniqueStamp()))
 	if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
 		return failedResult(p.ID, mode, err.Error())
 	}
@@ -2955,14 +3112,16 @@ func (r *Runner) testXrayOverFirefoxVPNProfile(
 		r.emit(ProgressEvent{
 			JobID:     jobID,
 			Mode:      ModeSpeed,
-			Completed: int(r.doneCnt.Load()),
+			Single:    r.getSingleJob(jobID) != nil,
+			ProfileID: p.ID,
+			Completed: r.jobDoneCount(jobID),
 			Total:     total,
 			Live:      true,
 			Result: &model.TestResult{
 				ProfileID: p.ID,
 				SpeedMbps: &v,
 				TestedAt:  time.Now().UTC(),
-			},
+							},
 		})
 	})
 }

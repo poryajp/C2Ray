@@ -5,6 +5,42 @@ All notable changes to **C2Ray** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-08
+
+### Added
+- **Firefox VPN (`arman-vpn-core`) Core Integration:**
+  - Added on-demand installation, SHA-256 verification, version selection, and manual archive upload for `arman-vpn-core` (`armanlife/arman-vpn-client`) on the **Core** page, plus `C2RAY_AUTO_INSTALL_FIREFOXVPN` first-boot support.
+  - Added the **Firefox Accounts & Quota Manager** (`FirefoxAccountManager`) supporting direct multi-step Mozilla FxA sign-in (email verification code, email confirmation link, TOTP, unblock code, and CAPTCHA challenge), encrypted `.zip` backup import/export, browser session token sign-in, 50 GB monthly quota monitoring, and automatic account rotation at configurable usage thresholds.
+  - Added the interactive **Country Delay Picker** with real-time WebSocket latency streaming (`firefoxvpn_ping`), sorting/search, recommended country badges, and `fastest` / `recommended` / `country` / `server` selection modes.
+  - Added full configuration support for transports (`h2` / `h3`), anti-censorship relays (shared relay, custom Worker `api_relay` with ECH controls, TLS Hello Split, edge IP overrides), built-in WARP (`warp_enabled`, `warp_always`, `warp_only`) with live WARP tester, custom DoH/DoT DNS + DNS filtering tester, Mozilla allowed-port notices, live `config.json` preview, `firefoxvpn://` share URIs, and bidirectional Xray proxy chaining.
+- **Psiphon (`psiphon-tunnel-core`) Support — Standalone, Bridge & Aether Modes:**
+  - Added dedicated `psiphon` protocol & core manager (`internal/psiphon/`) supporting **Bridge mode** (routed through Xray-core on `127.0.0.1:1821` for routing rules, traffic stats, chaining, and TUN) and **Standalone mode** (direct SOCKS5/HTTP without requiring Xray-core).
+  - Added full UI configuration (`PsiphonEditorTabs`): 30+ egress country presets, custom 2-letter ISO input, clickable live `AvailableEgressRegions` badges, connection modes (`auto`, `cdn`, `direct`), CDN fronting controls (custom Edge IPs, custom SNIs, built-in CDN scan sets including Cloudflare, Fastly, CloudFront, Akamai, Bunny, Vercel, GitHub, Google, and built-in scan toggle), protocol filtering (`LimitTunnelProtocols`), `DisableTactics`, ready timeout, custom `-serverList` upload/paste, JSON/JSONC overlay, and live generated config preview.
+  - Added **Aether + Psiphon** orchestration modes (`only`, `chain` for WARP → Psiphon, and `reverse` for Psiphon → WARP over MASQUE H2) with automatic guards against unsupported UDP combinations.
+  - Added **Unified Aether + Psiphon Packaging** extracting both `aether` and `pt/psiphon-tunnel-core` from `CluvexStudio/Aether` releases while strictly skipping Tor (`lyrebird`) and other unapproved `pt/` transports; added compact **Bundled Psiphon** telemetry card inside the Aether Core section and `C2RAY_AUTO_INSTALL_PSIPHON` env flag (default `false`).
+  - Added **Universal Bidirectional Proxy Chaining (`dialerProxy`)**: chain Psiphon over any Xray/Aether/Hysteria/DNS Tunnel upstream (restricting Psiphon to TCP when chained) and chain any TCP protocol over Psiphon/Aether-Psiphon, with automatic UDP-over-Psiphon warnings and guards.
+  - Added `psiphon://` share links and Psiphon query parameters in `aether://` URIs, end-to-end Delay / Speed / Exit IP tests (with cached `psiphon.boltdb` seeding), `psiphon_status` WebSocket telemetry, `StatusDock` indicators, and `psiphon` log filtering.
+- **Unified DNS Tunneling Support (5 Modes Across 4 Engines):**
+  - **Built-in Native Soar (`getlantern/soar` v0.2.6, Apache-2.0):** Embedded directly inside the static Go binary with a local RFC 1928 SOCKS5 bridge, persistent resolver cache, Linux `SO_MARK` TUN bypass, and live `PathStats` telemetry.
+  - **On-Demand External Engines in Core Tab:** Download (with `SHA256SUMS.txt` verification, proxy, and GitHub mirror support) or offline-upload static binaries for **CottenDNS / CottenMax** (Full/Low traffic profiles with 10–90% reduction, Reed-Solomon Download FEC, standby domains, DNS padding, QNAME jitter, DoT/DoH/UDP/TCP/Auto, Master/Storm compatibility preset, IPv4→IPv6 failover, rate limiting), **MasterDNS (`MasterDnsVPN`)**, and **StormDNS**.
+  - Added Xray-core bridge mode (`127.0.0.1:1839`, preserving remote DNS resolution), `masterdns://` / `stormdns://` / `cottendns://` / `soar://` share URIs, `client_config.toml` import + custom TOML overrides, and live Config Preview (`POST /api/v1/dnstunnel/preview-config`).
+  - Added **Shared Resolver Profiles** (SQLite Migration `005`, included in Backup/Restore) with `IPv4`, `[IPv6]:port`, `.txt` import, bounded CIDR expansion, and one-click **KevinNet DNS** & **Soar** dataset updater.
+  - Added **Unified 2-Stage Live DNS Scanner & Auto-Tune** (`Quick` RFC 1035 pre-scan + engine-specific `Verify` via `WD_SCAN`, Soar path auth + HTTPS probe, and Master/Storm delegated-zone check) streaming real-time WebSocket progress (`dnstunnel_scan`), one-click **Save as Pool** / **Apply to Target Profile**, DNS-tunnel-aware test/failover tolerances, and `THIRD_PARTY_NOTICES.md`.
+- **Native Hysteria 2 Core (`apernet/hysteria`):**
+  - Added on-demand Hysteria 2 core installation/upload in **Core**, Bridge (`127.0.0.1:1829`) and Standalone modes, per-profile `HY2 · Hysteria` / `HY2 · Xray` core switching, port hopping, Salamander obfuscation, brutal bandwidth controls, inline PEM certificate materialization, and live YAML config preview.
+- **Loopback Passwordless Access & Light Theme Polish:**
+  - Enabled automatic passwordless authentication for direct loopback requests (`127.0.0.1`, `localhost`, `::1`) while rejecting proxy forwarding headers (`X-Forwarded-For`, `CF-Connecting-IP`, `X-Real-IP`), non-loopback `Host` headers, LAN/public clients, and invalid Bearer tokens.
+  - Added full **4-language i18n** (`en`, `fa`, `ru`, `zh`) for all new engines, modals, and diagnostics.
+
+### Changed
+- **Class-Based Tailwind v4 Dark Variant & Light-Mode Contrast Overhaul:** Synchronized `.dark` class switching across `index.html`, `theme.ts`, and `@custom-variant dark` in `web/src/index.css`, and upgraded all protocol badges, buttons, status chips, and warning banners across the UI for crisp Light Mode readability.
+- **Hardened Subscription Fetcher:** Blocked insecure `HTTPS → HTTP` redirects during subscription refreshes.
+
+### Fixed
+- **Servers Tab Group Pill Clipping:** Switched active group tab border from outset `ring-1` to inset `border` with tablist padding so borders are never clipped on horizontal overflow.
+- **Firefox VPN Daemon Stability:** Added `opMu` concurrency serialization, loopback port probing, stale control-token cleanup, and `UpdateSettingsDetail` + `SetLocation` hot-apply so switching exit countries never leaves orphaned `REC` processes holding ports `1849`/`1850`; fixed FxA sign-in polling resets and DNS tab visibility.
+- **Psiphon Integration Fixes:** Fixed duplicate Chain Proxy/Preview panels in `ProfileEditorModal`, missing `psiphonCfg` save dependency, `ConnectedServer` notice parsing, premature SOCKS test failures, and standalone cleanup on profile deletion.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
@@ -54,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial public release of **C2Ray** (`v0.1.0`): single-binary Go + embedded React 19/TypeScript web control plane for Xray-core and Aether (Cloudflare WARP / MASQUE).
 - Full protocol support (`vless`, `vmess`, `trojan`, `shadowsocks`, `hysteria2`, `wireguard`, `socks`, `http`, `aether`, custom JSON), bidirectional Chain Proxy, Subscriptions, Routing Rules & Route Tester, Observatory Balancers, Auto-Failover, Extra Multi-Port Inbounds, Live Telemetry & Connections, Backup/Restore, Argon2id auth + API tokens, and 4-language i18n UI.
 
+[0.4.0]: https://github.com/poryajp/C2Ray/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/poryajp/C2Ray/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/poryajp/C2Ray/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/poryajp/C2Ray/releases/tag/v0.1.0

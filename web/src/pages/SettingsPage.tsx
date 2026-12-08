@@ -1221,6 +1221,101 @@ export function SettingsPage({
                     className="c2ray-input mt-1"
                   />
                 </label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("settings.psiphonBridgePort")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={65530}
+                    value={draft.core.psiphon_listen_port ?? 1821}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        core: {
+                          ...draft.core,
+                          psiphon_listen_port: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="c2ray-input mt-1"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("settings.hysteriaBridgePort")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={65530}
+                    value={draft.core.hysteria_listen_port ?? 1829}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        core: {
+                          ...draft.core,
+                          hysteria_listen_port: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="c2ray-input mt-1"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("settings.dnsTunnelBridgePort")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={65530}
+                    value={draft.core.dnstunnel_listen_port ?? 1839}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        core: {
+                          ...draft.core,
+                          dnstunnel_listen_port: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="c2ray-input mt-1"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("settings.firefoxvpnBridgePort")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={65530}
+                    value={draft.core.firefoxvpn_listen_port ?? 1849}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        core: {
+                          ...draft.core,
+                          firefoxvpn_listen_port: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="c2ray-input mt-1"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("settings.hysteriaDefaultCore")}
+                  <select
+                    value={draft.core.hysteria_default_core || "xray"}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        core: {
+                          ...draft.core,
+                          hysteria_default_core: e.target.value,
+                        },
+                      })
+                    }
+                    className="c2ray-input mt-1"
+                  >
+                    <option value="xray">{t("hy.engineXray")}</option>
+                    <option value="hysteria">{t("hy.engineHysteria")}</option>
+                  </select>
+                </label>
               </div>
 
               <label className="block text-xs font-medium text-[var(--text-secondary)]">
@@ -1493,20 +1588,30 @@ export function SettingsPage({
                       inputMode="numeric"
                       min={0}
                       max={100000}
+                      placeholder="0"
                       aria-describedby="hysteria-bw-help"
-                      value={draft.core.hysteria_up_mbps ?? 0}
-                      onChange={(e) =>
+                      value={
+                        draft.core.hysteria_up_mbps
+                          ? String(draft.core.hysteria_up_mbps)
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const parsed =
+                          raw === ""
+                            ? 0
+                            : Math.min(
+                                100000,
+                                Math.max(0, Math.floor(Number(raw) || 0)),
+                              );
                         setDraft({
                           ...draft,
                           core: {
                             ...draft.core,
-                            hysteria_up_mbps: Math.max(
-                              0,
-                              Math.floor(Number(e.target.value) || 0),
-                            ),
+                            hysteria_up_mbps: parsed,
                           },
-                        })
-                      }
+                        });
+                      }}
                       className="c2ray-input mt-1 tabular-nums text-xs"
                     />
                   </div>
@@ -1524,20 +1629,30 @@ export function SettingsPage({
                       inputMode="numeric"
                       min={0}
                       max={100000}
+                      placeholder="0"
                       aria-describedby="hysteria-bw-help"
-                      value={draft.core.hysteria_down_mbps ?? 0}
-                      onChange={(e) =>
+                      value={
+                        draft.core.hysteria_down_mbps
+                          ? String(draft.core.hysteria_down_mbps)
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const parsed =
+                          raw === ""
+                            ? 0
+                            : Math.min(
+                                100000,
+                                Math.max(0, Math.floor(Number(raw) || 0)),
+                              );
                         setDraft({
                           ...draft,
                           core: {
                             ...draft.core,
-                            hysteria_down_mbps: Math.max(
-                              0,
-                              Math.floor(Number(e.target.value) || 0),
-                            ),
+                            hysteria_down_mbps: parsed,
                           },
-                        })
-                      }
+                        });
+                      }}
                       className="c2ray-input mt-1 tabular-nums text-xs"
                     />
                   </div>

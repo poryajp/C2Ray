@@ -20,7 +20,11 @@ import (
 	"c2ray/internal/aether"
 	"c2ray/internal/auth"
 	"c2ray/internal/config"
+	"c2ray/internal/dnstunnel"
+	"c2ray/internal/firefoxvpn"
+	"c2ray/internal/hysteria"
 	"c2ray/internal/model"
+	"c2ray/internal/psiphon"
 	"c2ray/internal/store"
 	"c2ray/internal/subscription"
 	"c2ray/internal/tester"
@@ -39,9 +43,10 @@ type Server struct {
 	testRepo    *store.TestResultRepo
 	routing     *store.RoutingRepo
 	routingSets *store.RoutingSetRepo
-	inbounds    *store.InboundRepo
-	balancers   *store.BalancerRepo
-	traffic     *store.TrafficRepo
+	inbounds     *store.InboundRepo
+	balancers    *store.BalancerRepo
+	dnsResolvers *store.DNSResolverRepo
+	traffic      *store.TrafficRepo
 	tokens      *store.TokenRepo
 	tester        *tester.Runner
 	tunMgr        *tun.Manager
@@ -49,6 +54,11 @@ type Server struct {
 	proc          *process.Manager
 	aether        *aether.Manager
 	aetherScanner *aether.Scanner
+	psiphon       *psiphon.Manager
+	hysteria      *hysteria.Manager
+	dnstunnel     *dnstunnel.Manager
+	dnsScanner    *dnstunnel.Scanner
+	firefoxvpn    *firefoxvpn.Manager
 	hub           *WSHub
 	cfg            config.Config
 	trustedProxies []netip.Prefix
@@ -58,6 +68,7 @@ type Server struct {
 
 	mu               sync.Mutex
 	activeBalancerID int64
+	ffPingCancel     context.CancelFunc
 	onShutdown       func()
 }
 
@@ -84,6 +95,49 @@ func NewServer(
 		hub.Broadcast("aether_scan", ev)
 	})
 
+	psiphonMgr := psiphon.NewManager(cfg.BinDir(), cfg.PsiphonDir(), cfg.TmpDir(), log)
+	psiphonMgr.SetCallbacks(
+		func(source, level, message string) {
+			procMgr.AppendLog(source, level, message)
+		},
+		func(st psiphon.StatusSnapshot) {
+			hub.Broadcast("psiphon_status", st)
+		},
+	)
+
+	hysteriaMgr := hysteria.NewManager(cfg.BinDir(), cfg.HysteriaDir(), cfg.TmpDir(), log)
+	hysteriaMgr.SetCallbacks(
+		func(source, level, message string) {
+			procMgr.AppendLog(source, level, message)
+		},
+		func(st hysteria.StatusSnapshot) {
+			hub.Broadcast("hysteria_status", st)
+		},
+	)
+
+	dnsTunnelMgr := dnstunnel.NewManager(cfg.BinDir(), cfg.DNSTunnelDir(), cfg.TmpDir(), log)
+	dnsTunnelMgr.SetCallbacks(
+		func(source, level, message string) {
+			procMgr.AppendLog(source, level, message)
+		},
+		func(st dnstunnel.StatusSnapshot) {
+			hub.Broadcast("dnstunnel_status", st)
+		},
+	)
+	dnsScanner := dnstunnel.NewScanner(dnsTunnelMgr.BinPath, cfg.DNSTunnelDir(), cfg.TmpDir(), func(ev dnstunnel.ScanEvent) {
+		hub.Broadcast("dnstunnel_scan", ev)
+	})
+
+	ffvpnMgr := firefoxvpn.NewManager(cfg.BinDir(), cfg.FirefoxVPNDir(), cfg.TmpDir(), log)
+	ffvpnMgr.SetCallbacks(
+		func(source, level, message string) {
+			procMgr.AppendLog(source, level, message)
+		},
+		func(st firefoxvpn.StatusSnapshot) {
+			hub.Broadcast("firefoxvpn_status", st)
+		},
+	)
+
 	hub.SetDevMode(cfg.DevMode)
 	trustedProxies := parseTrustedProxies(cfg.TrustedProxies, log)
 
@@ -98,6 +152,10 @@ func NewServer(
 		},
 	)
 	runner.ConfigureAether(aetherMgr.BinPath, cfg.AetherDir(), aetherMgr.ActiveSession)
+	runner.ConfigurePsiphon(psiphonMgr.BinPath, cfg.PsiphonDir(), psiphonMgr.ActiveSession)
+	runner.ConfigureHysteria(hysteriaMgr.BinPath, cfg.HysteriaDir(), hysteriaMgr.ActiveSession)
+	runner.ConfigureDNSTunnel(dnsTunnelMgr.BinPath, cfg.DNSTunnelDir(), dnsTunnelMgr.ActiveSession)
+	runner.ConfigureFirefoxVPN(ffvpnMgr.BinPath, cfg.FirefoxVPNDir(), ffvpnMgr.ActiveSession)
 	tunMgr := tun.NewManager()
 	tunMgr.Configure(cfg.BinDir(), cfg.TmpDir(), func() string { return procMgr.Status().Version })
 	runner.ConfigureTUNBypass(tunMgr.BypassInfo)
@@ -111,6 +169,7 @@ func NewServer(
 		routingSets:    store.NewRoutingSetRepo(st),
 		inbounds:       store.NewInboundRepo(st),
 		balancers:      store.NewBalancerRepo(st),
+		dnsResolvers:   store.NewDNSResolverRepo(st),
 		traffic:        store.NewTrafficRepo(st),
 		tokens:         store.NewTokenRepo(st),
 		tester:         runner,
@@ -119,6 +178,11 @@ func NewServer(
 		proc:           procMgr,
 		aether:         aetherMgr,
 		aetherScanner:  aetherScanner,
+		psiphon:        psiphonMgr,
+		hysteria:       hysteriaMgr,
+		dnstunnel:      dnsTunnelMgr,
+		dnsScanner:     dnsScanner,
+		firefoxvpn:     ffvpnMgr,
 		hub:            hub,
 		cfg:            cfg,
 		trustedProxies: trustedProxies,
@@ -158,6 +222,30 @@ func (s *Server) AetherManager() *aether.Manager {
 	return s.aether
 }
 
+// PsiphonManager exposes the companion Psiphon subprocess manager for graceful shutdown.
+func (s *Server) PsiphonManager() *psiphon.Manager {
+	return s.psiphon
+}
+
+// HysteriaManager exposes the Hysteria 2 subprocess manager for graceful shutdown.
+func (s *Server) HysteriaManager() *hysteria.Manager {
+	return s.hysteria
+}
+
+// DNSTunnelManager exposes the DNS tunnel manager for graceful shutdown.
+func (s *Server) DNSTunnelManager() *dnstunnel.Manager {
+	return s.dnstunnel
+}
+
+// FirefoxVPNManager exposes the companion Firefox VPN manager for graceful shutdown.
+func (s *Server) FirefoxVPNManager() *firefoxvpn.Manager {
+	return s.firefoxvpn
+}
+
+func (s *Server) isProxyRunning() bool {
+	return s.proc.Status().Running || s.hysteria.Status().Running || s.psiphon.Status().Running
+}
+
 // TUNManager exposes the TUN lifecycle manager for startup/shutdown cleanup.
 func (s *Server) TUNManager() *tun.Manager {
 	return s.tunMgr
@@ -179,14 +267,15 @@ func (s *Server) triggerShutdown() {
 	}
 }
 
-// StartActiveIfReady auto-starts Xray on boot if an active profile exists and Xray is installed.
+// StartActiveIfReady auto-starts Xray or Standalone Hysteria on boot if an active profile exists and the required binary is installed.
 func (s *Server) StartActiveIfReady(ctx context.Context) error {
-	if !s.proc.Status().Installed {
-		return nil
-	}
 	active, err := s.profiles.GetActive(ctx)
 	if err != nil || active == nil {
 		return err
+	}
+	xrayOK := s.proc.Status().Installed
+	if !xrayOK && !(model.IsNativeHysteriaProfile(*active) && s.hysteria.Status().Installed) && !(model.IsPsiphonProtocol(active.Protocol) && s.psiphon.Status().Installed) {
+		return nil
 	}
 	return s.startActiveConfiguration(ctx)
 }
@@ -209,10 +298,13 @@ func (s *Server) RefreshSubscriptionByID(ctx context.Context, id int64) error {
 		return err
 	}
 	socksPort := s.currentSocksPort(ctx)
-	client := updater.HTTPClient(sub.UseProxy && s.proc.Status().Running, socksPort, 45*time.Second)
+	client := updater.HTTPClient(sub.UseProxy && s.isProxyRunning(), socksPort, 45*time.Second)
 	res, err := subscription.Fetch(ctx, sub, client)
 	if err != nil {
 		return err
+	}
+	if appSettings, err := s.settings.GetAll(ctx); err == nil {
+		applyDefaultHysteriaCore(res.Profiles, "", appSettings.Core.HysteriaDefaultCore)
 	}
 	if _, _, _, err := s.profiles.SyncSubscriptionProfiles(ctx, sub.ID, res.Profiles); err != nil {
 		return err
@@ -255,6 +347,63 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/aether/scan", s.requireAuth(http.HandlerFunc(s.handleAetherScan)))
 	mux.Handle("POST /api/v1/aether/scan/cancel", s.requireAuth(http.HandlerFunc(s.handleAetherScanCancel)))
 	mux.Handle("POST /api/v1/aether/preview-command", s.requireAuth(http.HandlerFunc(s.handleAetherPreviewCommand)))
+	mux.Handle("GET /api/v1/psiphon/status", s.requireAuth(http.HandlerFunc(s.handlePsiphonStatus)))
+	mux.Handle("GET /api/v1/psiphon/releases", s.requireAuth(http.HandlerFunc(s.handlePsiphonReleases)))
+	mux.Handle("POST /api/v1/psiphon/install", s.requireAuth(http.HandlerFunc(s.handlePsiphonInstall)))
+	mux.Handle("POST /api/v1/psiphon/upload", s.requireAuth(http.HandlerFunc(s.handlePsiphonUpload)))
+	mux.Handle("POST /api/v1/psiphon/stop", s.requireAuth(http.HandlerFunc(s.handlePsiphonStop)))
+	mux.Handle("POST /api/v1/psiphon/preview-config", s.requireAuth(http.HandlerFunc(s.handlePsiphonPreviewConfig)))
+	mux.Handle("GET /api/v1/hysteria/status", s.requireAuth(http.HandlerFunc(s.handleHysteriaStatus)))
+	mux.Handle("GET /api/v1/hysteria/releases", s.requireAuth(http.HandlerFunc(s.handleHysteriaReleases)))
+	mux.Handle("POST /api/v1/hysteria/install", s.requireAuth(http.HandlerFunc(s.handleHysteriaInstall)))
+	mux.Handle("POST /api/v1/hysteria/upload", s.requireAuth(http.HandlerFunc(s.handleHysteriaUpload)))
+	mux.Handle("POST /api/v1/hysteria/stop", s.requireAuth(http.HandlerFunc(s.handleHysteriaStop)))
+	mux.Handle("POST /api/v1/hysteria/preview-config", s.requireAuth(http.HandlerFunc(s.handleHysteriaPreviewConfig)))
+	mux.Handle("GET /api/v1/dnstunnel/status", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelStatus)))
+	mux.Handle("GET /api/v1/dnstunnel/releases", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelReleases)))
+	mux.Handle("POST /api/v1/dnstunnel/install", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelInstall)))
+	mux.Handle("POST /api/v1/dnstunnel/upload", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelUpload)))
+	mux.Handle("POST /api/v1/dnstunnel/stop", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelStop)))
+	mux.Handle("POST /api/v1/dnstunnel/preview-config", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelPreviewConfig)))
+	mux.Handle("GET /api/v1/dnstunnel/resolvers", s.requireAuth(http.HandlerFunc(s.handleDNSResolversList)))
+	mux.Handle("POST /api/v1/dnstunnel/resolvers", s.requireAuth(http.HandlerFunc(s.handleDNSResolverCreate)))
+	mux.Handle("PUT /api/v1/dnstunnel/resolvers/{id}", s.requireAuth(http.HandlerFunc(s.handleDNSResolverUpdate)))
+	mux.Handle("DELETE /api/v1/dnstunnel/resolvers/{id}", s.requireAuth(http.HandlerFunc(s.handleDNSResolverDelete)))
+	mux.Handle("POST /api/v1/dnstunnel/resolvers/kevinnet/update", s.requireAuth(http.HandlerFunc(s.handleKevinNetUpdate)))
+	mux.Handle("POST /api/v1/dnstunnel/scan", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelScan)))
+	mux.Handle("POST /api/v1/dnstunnel/scan/cancel", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelScanCancel)))
+	mux.Handle("GET /api/v1/dnstunnel/scan/status", s.requireAuth(http.HandlerFunc(s.handleDNSTunnelScanStatus)))
+	mux.Handle("GET /api/v1/firefoxvpn/status", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNStatus)))
+	mux.Handle("GET /api/v1/firefoxvpn/releases", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNReleases)))
+	mux.Handle("POST /api/v1/firefoxvpn/install", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNInstall)))
+	mux.Handle("POST /api/v1/firefoxvpn/upload", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNUpload)))
+	mux.Handle("POST /api/v1/firefoxvpn/stop", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNStop)))
+	mux.Handle("POST /api/v1/firefoxvpn/preview-config", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNPreviewConfig)))
+	mux.Handle("GET /api/v1/firefoxvpn/accounts", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNAccounts)))
+	mux.Handle("PUT /api/v1/firefoxvpn/accounts/threshold", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNThreshold)))
+	mux.Handle("POST /api/v1/firefoxvpn/accounts/order", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNAccountOrder)))
+	mux.Handle("POST /api/v1/firefoxvpn/accounts/{id}/activate", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNAccountActivate)))
+	mux.Handle("POST /api/v1/firefoxvpn/accounts/{id}/enabled", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNAccountEnabled)))
+	mux.Handle("POST /api/v1/firefoxvpn/accounts/{id}/refresh", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNAccountRefresh)))
+	mux.Handle("DELETE /api/v1/firefoxvpn/accounts/{id}", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNAccountDelete)))
+	mux.Handle("POST /api/v1/firefoxvpn/signin", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNSignInStart)))
+	mux.Handle("POST /api/v1/firefoxvpn/signin/browser", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNSignInBrowser)))
+	mux.Handle("GET /api/v1/firefoxvpn/signin/{id}", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNSignInGet)))
+	mux.Handle("POST /api/v1/firefoxvpn/signin/{id}", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNSignInAnswer)))
+	mux.Handle("DELETE /api/v1/firefoxvpn/signin/{id}", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNSignInCancel)))
+	mux.Handle("GET /api/v1/firefoxvpn/backup", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNBackupExport)))
+	mux.Handle("POST /api/v1/firefoxvpn/backup/inspect", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNBackupInspect)))
+	mux.Handle("POST /api/v1/firefoxvpn/backup/import", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNBackupImport)))
+	mux.Handle("GET /api/v1/firefoxvpn/locations", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNLocations)))
+	mux.Handle("POST /api/v1/firefoxvpn/locations/ping", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNLocationsPing)))
+	mux.Handle("POST /api/v1/firefoxvpn/locations/ping/cancel", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNLocationsPingCancel)))
+	mux.Handle("POST /api/v1/firefoxvpn/test", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNConnectionTest)))
+	mux.Handle("POST /api/v1/firefoxvpn/relay/test", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNRelayTest)))
+	mux.Handle("POST /api/v1/firefoxvpn/dns/test", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNDNSTest)))
+	mux.Handle("GET /api/v1/firefoxvpn/warp", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNWarp)))
+	mux.Handle("POST /api/v1/firefoxvpn/warp/test", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNWarpTest)))
+	mux.Handle("POST /api/v1/firefoxvpn/warp/clear", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNWarpClear)))
+	mux.Handle("GET /api/v1/firefoxvpn/edges", s.requireAuth(http.HandlerFunc(s.handleFirefoxVPNEdges)))
 	mux.Handle("GET /api/v1/logs", s.requireAuth(http.HandlerFunc(s.handleLogsGet)))
 	mux.Handle("DELETE /api/v1/logs", s.requireAuth(http.HandlerFunc(s.handleLogsClear)))
 
@@ -343,6 +492,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) isRequestAuthenticated(r *http.Request) bool {
+	if s.isLoopbackBypass(r) {
+		return true
+	}
 	if authHdr := r.Header.Get("Authorization"); strings.HasPrefix(authHdr, "Bearer ") {
 		rawToken := strings.TrimSpace(strings.TrimPrefix(authHdr, "Bearer "))
 		if rawToken != "" {
@@ -384,6 +536,11 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 
+		if s.isLoopbackBypass(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		configured, err := s.auth.IsConfigured(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "auth check failed"})
@@ -405,6 +562,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.hub.ServeWS(w, r, func(send func(string, any)) {
 		send("core_status", s.proc.Status())
 		send("aether_status", s.aether.Status())
+		send("psiphon_status", s.psiphon.Status())
+		send("hysteria_status", s.hysteria.Status())
+		send("dnstunnel_status", s.dnstunnel.Status())
+		send("firefoxvpn_status", s.firefoxvpn.Status())
 		for _, entry := range s.proc.Logs() {
 			send("log", entry)
 		}
@@ -454,9 +615,13 @@ type bootstrapResponse struct {
 	Version        version.Info           `json:"version"`
 	DataDir        string                 `json:"data_dir"`
 	Settings       model.AppSettings      `json:"settings"`
-	Core           process.StatusSnapshot `json:"core"`
-	Aether         aether.StatusSnapshot  `json:"aether"`
-	Geo            updater.GeoStatus      `json:"geo"`
+	Core           process.StatusSnapshot  `json:"core"`
+	Aether         aether.StatusSnapshot    `json:"aether"`
+	Psiphon        psiphon.StatusSnapshot   `json:"psiphon"`
+	Hysteria       hysteria.StatusSnapshot   `json:"hysteria"`
+	DNSTunnel      dnstunnel.StatusSnapshot  `json:"dnstunnel"`
+	FirefoxVPN     firefoxvpn.StatusSnapshot `json:"firefoxvpn"`
+	Geo            updater.GeoStatus         `json:"geo"`
 	Auth           authStatus             `json:"auth"`
 	ClientIsPublic bool                   `json:"client_is_public"`
 	Phase          int                    `json:"phase"`
@@ -475,9 +640,13 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Version:  version.Current(),
 		DataDir:  s.cfg.DataDir,
 		Settings: appSettings,
-		Core:     s.proc.Status(),
-		Aether:   s.aether.Status(),
-		Geo:      updater.GetGeoStatus(s.cfg.AssetsDir()),
+		Core:      s.proc.Status(),
+		Aether:    s.aether.Status(),
+		Psiphon:   s.psiphon.Status(),
+		Hysteria:   s.hysteria.Status(),
+		DNSTunnel:  s.dnstunnel.Status(),
+		FirefoxVPN: s.firefoxvpn.Status(),
+		Geo:        updater.GetGeoStatus(s.cfg.AssetsDir()),
 		Auth: authStatus{
 			Configured: configured,
 			Required:   true,
@@ -596,7 +765,8 @@ func (s *Server) withLogging(next http.Handler) http.Handler {
 			r.URL.Path == "/api/v1/tests/status" ||
 			r.URL.Path == "/api/v1/logs" ||
 			r.URL.Path == "/api/v1/core/status" ||
-			r.URL.Path == "/api/v1/aether/status")
+			r.URL.Path == "/api/v1/aether/status" ||
+			r.URL.Path == "/api/v1/hysteria/status")
 		if (!isRoutinePoll && strings.HasPrefix(r.URL.Path, "/api/")) || rec.status >= 400 {
 			lvl = slog.LevelInfo
 		}

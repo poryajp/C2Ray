@@ -17,9 +17,11 @@ import (
 	"c2ray/internal/api"
 	"c2ray/internal/auth"
 	"c2ray/internal/config"
+	"c2ray/internal/firefoxvpn"
 	"c2ray/internal/health"
 	"c2ray/internal/logger"
 	"c2ray/internal/model"
+	"c2ray/internal/psiphon"
 	"c2ray/internal/scheduler"
 	"c2ray/internal/store"
 	"c2ray/internal/tun"
@@ -176,6 +178,48 @@ func main() {
 			}
 		}
 
+		if cfg.AutoInstallPsiphon && !srv.PsiphonManager().Status().Installed {
+			log.Info("first-boot auto-install: downloading latest Psiphon...")
+			procMgr.AppendLog("c2ray", "info", "first-boot auto-install: downloading latest Psiphon...")
+			if info, err := psiphon.Install(bgCtx, updater.InstallOptions{
+				Version:   "latest",
+				BinDir:    cfg.BinDir(),
+				TmpDir:    cfg.TmpDir(),
+				MirrorURL: cfg.MirrorURL,
+				OnProgress: func(p updater.DownloadProgress) {
+					hub.Broadcast("download_progress", p)
+				},
+			}); err != nil {
+				log.Warn("first-boot psiphon install failed", "err", err)
+				procMgr.AppendLog("c2ray", "warn", "first-boot psiphon install failed: "+err.Error())
+			} else {
+				log.Info("first-boot installed psiphon", "version", info.Version)
+				procMgr.AppendLog("c2ray", "info", "first-boot installed psiphon ("+info.Version+")")
+				hub.Broadcast("psiphon_status", srv.PsiphonManager().Status())
+			}
+		}
+
+		if cfg.AutoInstallFirefoxVPN && !srv.FirefoxVPNManager().Status().Installed {
+			log.Info("first-boot auto-install: downloading latest Firefox VPN core...")
+			procMgr.AppendLog("c2ray", "info", "first-boot auto-install: downloading latest Firefox VPN core...")
+			if info, err := firefoxvpn.Install(bgCtx, updater.InstallOptions{
+				Version:   "latest",
+				BinDir:    cfg.BinDir(),
+				TmpDir:    cfg.TmpDir(),
+				MirrorURL: cfg.MirrorURL,
+				OnProgress: func(p updater.DownloadProgress) {
+					hub.Broadcast("download_progress", p)
+				},
+			}); err != nil {
+				log.Warn("first-boot firefoxvpn install failed", "err", err)
+				procMgr.AppendLog("c2ray", "warn", "first-boot firefoxvpn install failed: "+err.Error())
+			} else {
+				log.Info("first-boot installed firefoxvpn", "version", info.Version)
+				procMgr.AppendLog("c2ray", "info", "first-boot installed firefoxvpn ("+info.Version+")")
+				hub.Broadcast("firefoxvpn_status", srv.FirefoxVPNManager().Status())
+			}
+		}
+
 		if cfg.AutoInstallXray || cfg.AutoInstallAether {
 			geo := updater.GetGeoStatus(cfg.AssetsDir())
 			if !geo.GeoIP.Exists || !geo.GeoSite.Exists {
@@ -204,7 +248,7 @@ func main() {
 
 	monitor := health.NewMonitor(health.Dependencies{
 		GetSettings:   settingsRepo.GetAll,
-		IsRunning:     func() bool { return procMgr.Status().Running },
+		IsRunning:     func() bool { return procMgr.Status().Running || srv.HysteriaManager().Status().Running || srv.PsiphonManager().Status().Running },
 		ActiveProfile: profileRepo.GetActive,
 		ListProfiles:  func(c context.Context) ([]model.Profile, error) { return profileRepo.List(c, store.ProfileFilter{}) },
 		SwitchProfile: srv.ActivateProfileByID,
@@ -225,6 +269,7 @@ func main() {
 			}
 			name := e.Name()
 			if strings.HasPrefix(name, "test-") || strings.HasPrefix(name, "batch-test-") ||
+				strings.HasPrefix(name, "hysteria-test-") ||
 				strings.HasPrefix(name, "upload-") || strings.HasSuffix(name, ".part") {
 				if info, statErr := e.Info(); statErr == nil && info.ModTime().Before(cutoff) {
 					_ = os.Remove(filepath.Join(cfg.TmpDir(), name))
@@ -245,7 +290,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			client := updater.HTTPClient(procMgr.Status().Running, s.Inbounds.SocksPort, 3*time.Minute)
+			client := updater.HTTPClient(procMgr.Status().Running || srv.HysteriaManager().Status().Running || srv.PsiphonManager().Status().Running, s.Inbounds.SocksPort, 3*time.Minute)
 			_, err = updater.UpdateGeoFilesWithProgress(c, s.Geo, cfg.AssetsDir(), cfg.TmpDir(), client, cfg.MirrorURL, func(p updater.DownloadProgress) {
 				hub.Broadcast("download_progress", p)
 			})
@@ -286,6 +331,10 @@ func main() {
 		bgCancel()
 		_ = procMgr.Stop()
 		_ = srv.AetherManager().Stop()
+		_ = srv.PsiphonManager().Stop()
+		_ = srv.HysteriaManager().Stop()
+		_ = srv.DNSTunnelManager().Stop()
+		_ = srv.FirefoxVPNManager().Stop()
 		_ = srv.TUNManager().Cleanup()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

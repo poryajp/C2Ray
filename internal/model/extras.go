@@ -30,3 +30,15 @@ type RoutingSet struct {
 	Rules          []RoutingRule `json:"rules"`
 	CreatedAt      time.Time     `json:"created_at"`
 }
+
+// DNSResolverProfile stores a reusable, shared list of recursive DNS resolvers for DNS tunnel profiles.
+type DNSResolverProfile struct {
+	ID            int64     `json:"id"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	Source        string    `json:"source"` // manual, kevinnet, scan, subscription
+	Resolvers     []string  `json:"resolvers"`
+	ResolverCount int       `json:"resolver_count"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}

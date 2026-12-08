@@ -4,9 +4,16 @@ import type {
   AetherStatus,
   ConnectionEntry,
   CoreStatus,
+  DNSTunnelScanEvent,
+  DNSTunnelStatus,
   DownloadProgress,
   FailoverEvent,
+  FirefoxVPNPingStreamEvent,
+  FirefoxVPNRelayStreamEvent,
+  FirefoxVPNStatus,
+  HysteriaStatus,
   LogEntry,
+  PsiphonStatus,
   TestProgressEvent,
   TrafficSample,
 } from "./types";
@@ -23,6 +30,13 @@ interface UseWebSocketOptions {
   onCoreStatus?: (status: CoreStatus) => void;
   onAetherStatus?: (status: AetherStatus) => void;
   onAetherScan?: (ev: AetherScanEvent) => void;
+  onPsiphonStatus?: (status: PsiphonStatus) => void;
+  onHysteriaStatus?: (status: HysteriaStatus) => void;
+  onDNSTunnelStatus?: (status: DNSTunnelStatus) => void;
+  onDNSTunnelScan?: (ev: DNSTunnelScanEvent) => void;
+  onFirefoxVPNStatus?: (status: FirefoxVPNStatus) => void;
+  onFirefoxVPNPing?: (ev: FirefoxVPNPingStreamEvent) => void;
+  onFirefoxVPNRelayTest?: (ev: FirefoxVPNRelayStreamEvent) => void;
   onTestProgress?: (ev: TestProgressEvent) => void;
   onDownloadProgress?: (ev: DownloadProgress) => void;
   onFailover?: (ev: FailoverEvent) => void;
@@ -36,6 +50,13 @@ export function useWebSocket({
   onCoreStatus,
   onAetherStatus,
   onAetherScan,
+  onPsiphonStatus,
+  onHysteriaStatus,
+  onDNSTunnelStatus,
+  onDNSTunnelScan,
+  onFirefoxVPNStatus,
+  onFirefoxVPNPing,
+  onFirefoxVPNRelayTest,
   onTestProgress,
   onDownloadProgress,
   onFailover,
@@ -47,6 +68,13 @@ export function useWebSocket({
     onCoreStatus,
     onAetherStatus,
     onAetherScan,
+    onPsiphonStatus,
+    onHysteriaStatus,
+    onDNSTunnelStatus,
+    onDNSTunnelScan,
+    onFirefoxVPNStatus,
+    onFirefoxVPNPing,
+    onFirefoxVPNRelayTest,
     onTestProgress,
     onDownloadProgress,
     onFailover,
@@ -58,6 +86,13 @@ export function useWebSocket({
     onCoreStatus,
     onAetherStatus,
     onAetherScan,
+    onPsiphonStatus,
+    onHysteriaStatus,
+    onDNSTunnelStatus,
+    onDNSTunnelScan,
+    onFirefoxVPNStatus,
+    onFirefoxVPNPing,
+    onFirefoxVPNRelayTest,
     onTestProgress,
     onDownloadProgress,
     onFailover,
@@ -94,6 +129,27 @@ export function useWebSocket({
               break;
             case "aether_scan":
               callbacksRef.current.onAetherScan?.(msg.data as AetherScanEvent);
+              break;
+            case "psiphon_status":
+              callbacksRef.current.onPsiphonStatus?.(msg.data as PsiphonStatus);
+              break;
+            case "hysteria_status":
+              callbacksRef.current.onHysteriaStatus?.(msg.data as HysteriaStatus);
+              break;
+            case "dnstunnel_status":
+              callbacksRef.current.onDNSTunnelStatus?.(msg.data as DNSTunnelStatus);
+              break;
+            case "dnstunnel_scan":
+              callbacksRef.current.onDNSTunnelScan?.(msg.data as DNSTunnelScanEvent);
+              break;
+            case "firefoxvpn_status":
+              callbacksRef.current.onFirefoxVPNStatus?.(msg.data as FirefoxVPNStatus);
+              break;
+            case "firefoxvpn_ping":
+              callbacksRef.current.onFirefoxVPNPing?.(msg.data as FirefoxVPNPingStreamEvent);
+              break;
+            case "firefoxvpn_relay_test":
+              callbacksRef.current.onFirefoxVPNRelayTest?.(msg.data as FirefoxVPNRelayStreamEvent);
               break;
             case "test_progress":
               callbacksRef.current.onTestProgress?.(

@@ -277,8 +277,8 @@ func TestWebSocketUpgradeAndLiveEvents(t *testing.T) {
 
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	gotTypes := map[string]bool{}
-	// Read initial core_status + aether_status + startup log replay
-	for i := 0; i < 3; i++ {
+	// Read initial core_status + aether_status + psiphon_status + hysteria_status + dnstunnel_status + firefoxvpn_status + startup log replay
+	for i := 0; i < 7; i++ {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatalf("read initial ws msg %d: %v", i, err)
@@ -290,8 +290,8 @@ func TestWebSocketUpgradeAndLiveEvents(t *testing.T) {
 			gotTypes[env.Type] = true
 		}
 	}
-	if !gotTypes["core_status"] || !gotTypes["aether_status"] || !gotTypes["log"] {
-		t.Fatalf("expected initial core_status, aether_status and log over WS, got %+v", gotTypes)
+	if !gotTypes["core_status"] || !gotTypes["aether_status"] || !gotTypes["psiphon_status"] || !gotTypes["hysteria_status"] || !gotTypes["dnstunnel_status"] || !gotTypes["firefoxvpn_status"] || !gotTypes["log"] {
+		t.Fatalf("expected initial core_status, aether_status, psiphon_status, hysteria_status, dnstunnel_status, firefoxvpn_status and log over WS, got %+v", gotTypes)
 	}
 
 	// Broadcast live traffic & download_progress and verify delivery
@@ -830,5 +830,245 @@ func TestTUNAutoSetupOnBootAndRestart(t *testing.T) {
 	finalSettings, _ := settingsRepo.GetAll(ctx)
 	if finalSettings.TUN.Enabled {
 		t.Fatal("expected TUN.Enabled=false after toggle off")
+	}
+}
+
+func TestDNSTunnelStatusAndPreviewAPI(t *testing.T) {
+	handler := setupTestServer(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewBufferString(`{"password":"secret123"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("setup = %d", res.Code)
+	}
+	cookie := res.Result().Cookies()[0]
+
+	// 1. GET /api/v1/dnstunnel/status reports native Soar installed
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/dnstunnel/status", nil)
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status returned %d: %s", res.Code, res.Body.String())
+	}
+	var statusBody struct {
+		DNSTunnel struct {
+			Engines map[string]struct {
+				Installed bool `json:"installed"`
+				Native    bool `json:"native"`
+			} `json:"engines"`
+		} `json:"dnstunnel"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &statusBody); err != nil {
+		t.Fatal(err)
+	}
+	soarInfo, ok := statusBody.DNSTunnel.Engines["soar"]
+	if !ok || !soarInfo.Installed || !soarInfo.Native {
+		t.Fatalf("expected native soar installed in status, got %+v", statusBody.DNSTunnel.Engines)
+	}
+
+	// 2. POST /api/v1/dnstunnel/preview-config renders TOML
+	previewPayload := `{"protocol":"dnstunnel","address":"t.example.com","settings":{"dnstunnel":{"engine":"cottendns","domains":["t.example.com"],"encryption_key":"k1","encryption_method":1,"cotten":{"tunnel_mode":"cottenmax"}}}}`
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/dnstunnel/preview-config", bytes.NewBufferString(previewPayload))
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "TUNNEL_MODE") {
+		t.Fatalf("preview-config failed: code=%d body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestDNSResolverPoolAndScanAPI(t *testing.T) {
+	handler := setupTestServer(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewBufferString(`{"password":"secret123"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("setup = %d", res.Code)
+	}
+	cookie := res.Result().Cookies()[0]
+
+	// 1. Create resolver pool with CIDR expansion
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/dnstunnel/resolvers", bytes.NewBufferString(`{"name":"CIDR Pool","raw_text":"192.0.2.0/29\n1.1.1.1"}`))
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated || !strings.Contains(res.Body.String(), `"resolver_count":7`) {
+		t.Fatalf("create resolver pool failed: code=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// 2. List resolver pools + kevinnet status
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/dnstunnel/resolvers", nil)
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"CIDR Pool"`) || !strings.Contains(res.Body.String(), `"kevinnet"`) {
+		t.Fatalf("list resolver pools unexpected: code=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// 3. Scan status endpoint
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/dnstunnel/scan/status", nil)
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"running":false`) {
+		t.Fatalf("scan status unexpected: code=%d body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestLoopbackAuthBypassAndProxySafety(t *testing.T) {
+	handler := setupTestServer(t)
+
+	checkAllowed := func(name, remoteAddr, host string, expectConfigured bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+		req.RemoteAddr = remoteAddr
+		req.Host = host
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s auth/status code=%d body=%s", name, res.Code, res.Body.String())
+		}
+		var status struct {
+			Configured     bool `json:"configured"`
+			Authenticated  bool `json:"authenticated"`
+			LoopbackBypass bool `json:"loopback_bypass"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &status); err != nil {
+			t.Fatalf("%s decode auth/status: %v", name, err)
+		}
+		if status.Configured != expectConfigured || !status.Authenticated || !status.LoopbackBypass {
+			t.Fatalf("%s unexpected auth/status: %+v (want configured=%v auth=true bypass=true)", name, status, expectConfigured)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil)
+		req.RemoteAddr = remoteAddr
+		req.Host = host
+		res = httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s bootstrap code=%d body=%s", name, res.Code, res.Body.String())
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+		req.RemoteAddr = remoteAddr
+		req.Host = host
+		res = httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"version"`) {
+			t.Fatalf("%s health code=%d body=%s (want full health)", name, res.Code, res.Body.String())
+		}
+	}
+
+	// 1. Before password setup: direct loopback access is authenticated.
+	checkAllowed("ipv4-unconfigured", "127.0.0.1:54321", "127.0.0.1:2017", false)
+	checkAllowed("localhost-unconfigured", "127.0.0.1:54322", "localhost:2017", false)
+	checkAllowed("ipv6-unconfigured", "[::1]:54323", "[::1]:2017", false)
+
+	// 2. Configure password (as LAN/loopback admin) and verify loopback still bypasses auth.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewBufferString(`{"password":"secret123"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:2017"
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("setup = %d (%s)", res.Code, res.Body.String())
+	}
+
+	checkAllowed("ipv4-configured", "127.0.0.1:54321", "127.0.0.1:2017", true)
+	checkAllowed("localhost-configured", "127.0.0.1:54322", "localhost:2017", true)
+	checkAllowed("ipv6-configured", "[::1]:54323", "[::1]:2017", true)
+
+	// 3. Proxy forwarding headers or non-loopback Host from 127.0.0.1 must NOT bypass auth.
+	blockedCases := []struct {
+		name       string
+		remoteAddr string
+		host       string
+		headers    map[string]string
+	}{
+		{
+			name:       "xff-header",
+			remoteAddr: "127.0.0.1:5555",
+			host:       "127.0.0.1:2017",
+			headers:    map[string]string{"X-Forwarded-For": "203.0.113.5"},
+		},
+		{
+			name:       "x-real-ip-header",
+			remoteAddr: "127.0.0.1:5555",
+			host:       "127.0.0.1:2017",
+			headers:    map[string]string{"X-Real-IP": "203.0.113.5"},
+		},
+		{
+			name:       "cf-connecting-ip-header",
+			remoteAddr: "127.0.0.1:5555",
+			host:       "127.0.0.1:2017",
+			headers:    map[string]string{"CF-Connecting-IP": "203.0.113.5"},
+		},
+		{
+			name:       "non-loopback-host",
+			remoteAddr: "127.0.0.1:5555",
+			host:       "vpn.example.com",
+		},
+		{
+			name:       "lan-client",
+			remoteAddr: "192.168.1.50:5555",
+			host:       "192.168.1.10:2017",
+		},
+		{
+			name:       "public-client-spoofed-host",
+			remoteAddr: "203.0.113.10:5555",
+			host:       "127.0.0.1:2017",
+		},
+	}
+
+	for _, tc := range blockedCases {
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/auth/status", nil)
+		req.RemoteAddr = tc.remoteAddr
+		req.Host = tc.host
+		for k, v := range tc.headers {
+			req.Header.Set(k, v)
+		}
+		res = httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s auth/status code=%d", tc.name, res.Code)
+		}
+		var status struct {
+			Authenticated  bool `json:"authenticated"`
+			LoopbackBypass bool `json:"loopback_bypass"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &status); err != nil {
+			t.Fatalf("%s decode auth/status: %v", tc.name, err)
+		}
+		if status.Authenticated || status.LoopbackBypass {
+			t.Fatalf("%s unexpectedly authenticated/bypassed: %+v", tc.name, status)
+		}
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil)
+		req.RemoteAddr = tc.remoteAddr
+		req.Host = tc.host
+		for k, v := range tc.headers {
+			req.Header.Set(k, v)
+		}
+		res = httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusUnauthorized {
+			t.Fatalf("%s bootstrap = %d, want 401", tc.name, res.Code)
+		}
+	}
+
+	// 4. Invalid Bearer token even from direct loopback is still rejected with 401.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Host = "127.0.0.1:2017"
+	req.Header.Set("Authorization", "Bearer bad-token")
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("invalid bearer from loopback = %d, want 401", res.Code)
 	}
 }

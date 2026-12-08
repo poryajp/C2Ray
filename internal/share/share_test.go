@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"c2ray/internal/model"
 )
 
 func TestParseAndRoundTripProtocols(t *testing.T) {
@@ -113,8 +115,9 @@ func TestParseAndRoundTripModernXrayFeatures(t *testing.T) {
 func TestParseAndRoundTripAether(t *testing.T) {
 	masqueURI := "aether://162.159.192.1:443?protocol=masque&transport=h2&scan=turbo&noize=aggressive&ip=both&sni=www.cloudflare.com&fp=firefox&fragment=1&fsize=20-40&fdelay=5-15&ech=1&ech_dns=udp%3A%2F%2F1.1.1.1&ech_domain=cloudflare-ech.com&exit_loc=!IR%2CAZ&dns=1.1.1.1&perf=high&zt_team=acme&api_sni=api.cf.test#Aether+MASQUE+H2"
 	twoHopURI := "aether://?protocol=wg-over-masque&outer=162.159.193.1:443&inner=162.159.195.1:2408&scan=verified&noize=gfw&keepalive=25&quick_reconnect=1#Aether+Gool+2Hop"
+	psiAetherURI := "aether://162.159.192.1:443?protocol=masque&transport=h2&psiphon=chain&psiphon_region=DE&psiphon_mode=cdn&psiphon_cdn_sets=built-in-cloudflare,built-in-fastly#Aether+Psiphon"
 
-	for _, raw := range []string{masqueURI, twoHopURI} {
+	for _, raw := range []string{masqueURI, twoHopURI, psiAetherURI} {
 		p, err := ParseLine(raw)
 		if err != nil {
 			t.Fatalf("ParseLine(%s) failed: %v", raw, err)
@@ -144,6 +147,31 @@ func TestParseAndRoundTripAether(t *testing.T) {
 		!ac.Fragment || ac.FragmentSize != "20-40" || !ac.ECH || ac.ExitLoc != "!IR,AZ" ||
 		ac.Team != "acme" || ac.Fingerprint != "firefox" {
 		t.Fatalf("unexpected parsed aether fields: %+v", ac)
+	}
+}
+
+func TestParseAndRoundTripPsiphon(t *testing.T) {
+	raw := "psiphon://DE?mode=cdn&run_mode=standalone&cdn_sets=built-in-cloudflare,built-in-fastly&cdn_ips=104.16.0.1&cdn_sni=cdn.example.com&disable_tactics=1&ready_secs=90#Psiphon+DE"
+	p, err := ParseLine(raw)
+	if err != nil {
+		t.Fatalf("ParseLine psiphon failed: %v", err)
+	}
+	if p.Protocol != "psiphon" || p.Settings.Psiphon == nil {
+		t.Fatalf("expected psiphon profile, got %+v", p)
+	}
+	if p.Settings.Psiphon.Region != "DE" || p.Settings.Psiphon.Mode != "cdn" || p.Settings.Psiphon.RunMode != "standalone" {
+		t.Fatalf("unexpected psiphon fields: %+v", p.Settings.Psiphon)
+	}
+	uri, err := Serialize(p)
+	if err != nil {
+		t.Fatalf("Serialize psiphon failed: %v", err)
+	}
+	reparsed, err := ParseLine(uri)
+	if err != nil {
+		t.Fatalf("re-parse psiphon failed: %v", err)
+	}
+	if Fingerprint(p) != Fingerprint(reparsed) {
+		t.Fatalf("psiphon fingerprint mismatch")
 	}
 }
 
@@ -198,5 +226,152 @@ func TestParseAndRoundTripExtendedProtocolFields(t *testing.T) {
 	pVL2, err := ParseLine(vlURI)
 	if err != nil || pVL2.Settings.TestPre != 2 || len(pVL2.Settings.TestSeed) != 4 {
 		t.Fatalf("vless vision round-trip mismatch: err=%v settings=%+v", err, pVL2.Settings)
+	}
+}
+
+
+func TestParseAndRoundTripHysteria2NativeAndRealm(t *testing.T) {
+	multiPortURI := "hysteria2://user1:pass1@example.com:123,5000-6000/?insecure=1&obfs=gecko&obfs-password=gawrgura&pinSHA256=deadbeef&ech=AEv%2BDQ&sni=real.example.com&fastOpen=1&lazy=1&bbrProfile=aggressive#cool-server"
+	realmURI := "realm://MYTOKEN@rendezvous.example.com:443/my-realm#Realm+P2P"
+
+	for _, raw := range []string{multiPortURI, realmURI} {
+		p, err := ParseLine(raw)
+		if err != nil {
+			t.Fatalf("ParseLine(%s) failed: %v", raw, err)
+		}
+		uri, err := Serialize(p)
+		if err != nil {
+			t.Fatalf("Serialize(%s) failed: %v", p.Remark, err)
+		}
+		reparsed, err := ParseLine(uri)
+		if err != nil {
+			t.Fatalf("re-parse(%s) failed: %v", uri, err)
+		}
+		if Fingerprint(p) != Fingerprint(reparsed) {
+			t.Fatalf("fingerprint mismatch for %s:\norig=%+v\nre=%+v", p.Remark, p.Settings, reparsed.Settings)
+		}
+	}
+
+	mp, err := ParseLine(multiPortURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mp.Port != 123 || mp.Settings.HyUDPHopPorts != "123,5000-6000" || mp.Settings.Password != "user1:pass1" || mp.Settings.HyCore != "hysteria" {
+		t.Fatalf("unexpected multi-port parse: port=%d hop=%s pass=%s core=%s", mp.Port, mp.Settings.HyUDPHopPorts, mp.Settings.Password, mp.Settings.HyCore)
+	}
+	if mp.Settings.Hysteria == nil || !mp.Settings.Hysteria.FastOpen || !mp.Settings.Hysteria.Lazy || mp.Settings.Hysteria.BBRProfile != "aggressive" {
+		t.Fatalf("unexpected native hysteria fields: %+v", mp.Settings.Hysteria)
+	}
+
+	rp, err := ParseLine(realmURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rp.Protocol != "hysteria2" || rp.Settings.HyCore != "hysteria" || rp.Settings.Hysteria == nil || !strings.HasPrefix(rp.Settings.Hysteria.ServerOverride, "realm://") {
+		t.Fatalf("unexpected realm parse: %+v", rp)
+	}
+}
+
+func TestParseAndRoundTripDNSTunnelProtocols(t *testing.T) {
+	masterProf := mustParseDNSTest(t, "masterdns://"+base64.RawURLEncoding.EncodeToString([]byte(`{"schema":"whitedns.profile","version":1,"profile":{"name":"Master1","server":{"domain":"m.example.com","encryption_key":"k1","encryption_method":1},"resolvers":["1.1.1.1:53"]}}`)))
+	stormProf := mustParseDNSTest(t, "stormdns://"+base64.RawURLEncoding.EncodeToString([]byte(`{"schema":"whitedns.profile","version":1,"profile":{"name":"Storm1","server":{"domain":"s.example.com","encryption_key":"k2","encryption_method":2}}}`)))
+	cottenProf := mustParseDNSTest(t, "cottendns://"+base64.RawURLEncoding.EncodeToString([]byte(`{"schema":"whitedns.profile","version":1,"profile":{"name":"CottenMax1","server":{"domain":"c.example.com","encryption_key":"k3","encryption_method":3},"cottenSettings":{"tunnelMode":"cottenmax","configPreset":"speed","transportMode":"auto","ipMode":"auto","cottenMaxOptions":{"trafficProfile":"low","lowReductionPct":40,"fecDownloadEnabled":true,"fecDataShards":4,"fecParityShards":1,"standbyDomains":["sb.example.com"]}}}}`)))
+	soarProf := mustParseDNSTest(t, "soar://"+base64.RawURLEncoding.EncodeToString([]byte(`{"schema":"whitedns.profile","version":1,"profile":{"name":"Soar1","server":{"domain":"soar.example.com","public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"soarSettings":{"transport":"auto","discovery":true,"country":"IR","safeQName":101,"maxQName":253}}}`)))
+
+	for _, p := range []struct {
+		name string
+		prof model.Profile
+	}{
+		{"master", masterProf},
+		{"storm", stormProf},
+		{"cottenmax", cottenProf},
+		{"soar", soarProf},
+	} {
+		uri, err := Serialize(p.prof)
+		if err != nil {
+			t.Fatalf("Serialize(%s): %v", p.name, err)
+		}
+		reparsed, err := ParseLine(uri)
+		if err != nil {
+			t.Fatalf("ParseLine(%s): %v", p.name, err)
+		}
+		if Fingerprint(p.prof) != Fingerprint(reparsed) {
+			t.Fatalf("Fingerprint mismatch for %s", p.name)
+		}
+	}
+
+	// Test raw TOML import via Parse()
+	tomlInput := "DOMAINS = [\"toml.example.com\"]\nDATA_ENCRYPTION_METHOD = 1\nENCRYPTION_KEY = \"abc\"\nTUNNEL_MODE = \"cottenmax\"\n"
+	parsed, errs := Parse(tomlInput)
+	if len(errs) > 0 || len(parsed) != 1 || parsed[0].Protocol != "dnstunnel" {
+		t.Fatalf("expected 1 dnstunnel profile from TOML, got %+v (errs=%v)", parsed, errs)
+	}
+}
+
+func mustParseDNSTest(t *testing.T, link string) model.Profile {
+	t.Helper()
+	p, err := ParseLine(link)
+	if err != nil {
+		t.Fatalf("ParseLine(%s): %v", link, err)
+	}
+	return p
+}
+
+func TestParseAndRoundTripFirefoxVPN(t *testing.T) {
+	bTrue := true
+	bFalse := false
+	orig := model.Profile{
+		Remark:   "Firefox DE",
+		Protocol: "firefoxvpn",
+		Address:  "de",
+		Port:     443,
+		Network:  "h3",
+		Security: "tls",
+		Settings: model.ProfileSettings{
+			FirefoxVPN: &model.FirefoxVPNProfileConfig{
+				SelectionMode:       "country",
+				Country:             "de",
+				AccountID:           "secret-acc-id",
+				Transport:           "h3",
+				IPVersion:           "dual",
+				UpstreamConnections: 4,
+				MaxConnections:      512,
+				IdleSleep:           "10m",
+				HelloSplit:          "sni",
+				SharedRelayEnabled:  &bTrue,
+				APIRelayEnabled:     true,
+				APIRelay:            "https://relay.example.workers.dev/?secret=topsecret",
+				APIRelayECH:         "require",
+				APIRelayECHConfig:   "cloudflare-ech.com",
+				WarpEnabled:         &bTrue,
+				WarpAlways:          true,
+				WarpOnly:            false,
+				DNSServers:          []string{"https://1.1.1.1/dns-query", "8.8.8.8"},
+				DNSFallbackToSystem: &bFalse,
+			},
+		},
+	}
+
+	uri, err := Serialize(orig)
+	if err != nil {
+		t.Fatalf("Serialize firefoxvpn: %v", err)
+	}
+	if !strings.HasPrefix(uri, "firefoxvpn://") {
+		t.Fatalf("expected firefoxvpn:// scheme, got %s", uri)
+	}
+	if strings.Contains(uri, "secret-acc-id") {
+		t.Fatalf("AccountID credential leaked into share URI: %s", uri)
+	}
+
+	reparsed, err := ParseLine(uri)
+	if err != nil {
+		t.Fatalf("ParseLine firefoxvpn: %v", err)
+	}
+	if Fingerprint(orig) != Fingerprint(reparsed) {
+		t.Fatalf("Fingerprint mismatch:\norig=%+v\nre=%+v", orig.Settings.FirefoxVPN, reparsed.Settings.FirefoxVPN)
+	}
+	ff := reparsed.Settings.FirefoxVPN
+	if ff == nil || ff.Country != "DE" || ff.Transport != "h3" || ff.IPVersion != "dual" || ff.HelloSplit != "sni" || !ff.WarpAlways || ff.APIRelay == "" || len(ff.DNSServers) != 2 || ff.AccountID != "" {
+		t.Fatalf("unexpected reparsed FirefoxVPN config: %+v", ff)
 	}
 }

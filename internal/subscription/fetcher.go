@@ -34,6 +34,22 @@ func Fetch(ctx context.Context, sub model.Subscription, client *http.Client) (*F
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
+	// Clone client with redirect policy that blocks HTTPS -> HTTP downgrades.
+	cCopy := *client
+	origCheck := cCopy.CheckRedirect
+	cCopy.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http") {
+			return fmt.Errorf("refusing insecure HTTPS to HTTP redirect")
+		}
+		if origCheck != nil {
+			return origCheck(req, via)
+		}
+		return nil
+	}
+	client = &cCopy
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.URL, nil)
 	if err != nil {

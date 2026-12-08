@@ -129,6 +129,11 @@ func (m *Monitor) CheckOnce(ctx context.Context) bool {
 	}
 
 	timeout := time.Duration(maxInt(settings.Test.TimeoutSec, 4)) * time.Second
+	threshold := maxInt(settings.Failover.FailThreshold, 2)
+	if model.IsDNSTunnelProfile(*active) {
+		timeout = time.Duration(maxInt(settings.Test.TimeoutSec*3, 20)) * time.Second
+		threshold = maxInt(threshold, 4)
+	}
 	probeErr := m.deps.Probe(ctx, settings.Inbounds.SocksPort, settings.Test.RealDelayURL, timeout)
 	if probeErr == nil {
 		m.mu.Lock()
@@ -137,7 +142,6 @@ func (m *Monitor) CheckOnce(ctx context.Context) bool {
 		return false
 	}
 
-	threshold := maxInt(settings.Failover.FailThreshold, 2)
 	cooldown := time.Duration(maxInt(settings.Failover.CooldownSec, 30)) * time.Second
 	now := m.nowFn()
 

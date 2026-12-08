@@ -30,10 +30,12 @@ type StatusSnapshot struct {
 	ActiveRemark    string `json:"active_remark"`
 	Protocol        string `json:"protocol,omitempty"`
 	Stage           string `json:"stage,omitempty"` // idle, connecting, scanning, ready, error
-	Endpoint        string `json:"endpoint,omitempty"`
-	InnerEndpoint   string `json:"inner_endpoint,omitempty"`
-	ExitCountry     string `json:"exit_country,omitempty"`
-	UptimeSec       int64  `json:"uptime_sec"`
+	Endpoint         string   `json:"endpoint,omitempty"`
+	InnerEndpoint    string   `json:"inner_endpoint,omitempty"`
+	ExitCountry      string   `json:"exit_country,omitempty"`
+	PsiphonMode      string   `json:"psiphon_mode,omitempty"`
+	AvailableRegions []string `json:"available_regions,omitempty"`
+	UptimeSec        int64    `json:"uptime_sec"`
 	LastError       string `json:"last_error,omitempty"`
 }
 
@@ -56,10 +58,12 @@ type Manager struct {
 	activeRemark string
 	protocol     string
 	stage        string
-	endpoint     string
-	innerEP      string
-	exitCountry  string
-	startedAt    time.Time
+	endpoint         string
+	innerEP          string
+	exitCountry      string
+	psiphonMode      string
+	availableRegions []string
+	startedAt        time.Time
 	lastError    string
 	lastProfile  *model.Profile
 	lastOpts     RunOptions
@@ -69,9 +73,10 @@ type Manager struct {
 }
 
 var (
-	socksReadyRe     = regexp.MustCompile(`(?i)socks5.*listening|proxy listening|listening on`)
+	socksReadyRe     = regexp.MustCompile(`(?i)socks5.*listening|proxy listening|listening on|psiphon is ready`)
 	exitAcceptedCCRe = regexp.MustCompile(`exit location\s+(\S+)\s+accepted`)
 	exitSummaryCCRe  = regexp.MustCompile(`(?i)\bexit:\s+[^,]+,\s+([A-Z]{2})\b`)
+	psiRegionsRe     = regexp.MustCompile(`(?i)psiphon can leave from:\s*(.+)$`)
 )
 
 // NewManager creates an Aether subprocess manager.
@@ -118,11 +123,16 @@ func (m *Manager) SetAutoRestart(enabled bool) {
 	m.mu.Unlock()
 }
 
-// ActiveSession reports the currently running Aether profile ID, SOCKS5 port, and running state.
+// ActiveSession reports the currently running Aether profile ID, effective SOCKS5 port, and running state.
+// When Psiphon is running in chain mode (--psiphon), the effective SOCKS5 port is the Psiphon bind port (listenPort+1).
 func (m *Manager) ActiveSession() (profileID int64, port int, running bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.activeID, m.listenPort, m.running
+	effectivePort := m.listenPort
+	if m.psiphonMode == "chain" && m.listenPort > 0 {
+		effectivePort = m.listenPort + 1
+	}
+	return m.activeID, effectivePort, m.running
 }
 
 // Status returns a snapshot of the Aether binary installation and runtime state.
@@ -135,21 +145,27 @@ func (m *Manager) Status() StatusSnapshot {
 	if m.running && !m.startedAt.IsZero() {
 		uptime = int64(time.Since(m.startedAt).Seconds())
 	}
+	var regionsCopy []string
+	if len(m.availableRegions) > 0 {
+		regionsCopy = append([]string(nil), m.availableRegions...)
+	}
 	return StatusSnapshot{
-		Installed:       installed,
-		Running:         m.running,
-		Version:         ver,
-		PID:             m.pid,
-		ListenPort:      m.listenPort,
-		ActiveProfileID: m.activeID,
-		ActiveRemark:    m.activeRemark,
-		Protocol:        m.protocol,
-		Stage:           m.stage,
-		Endpoint:        m.endpoint,
-		InnerEndpoint:   m.innerEP,
-		ExitCountry:     m.exitCountry,
-		UptimeSec:       uptime,
-		LastError:       m.lastError,
+		Installed:        installed,
+		Running:          m.running,
+		Version:          ver,
+		PID:              m.pid,
+		ListenPort:       m.listenPort,
+		ActiveProfileID:  m.activeID,
+		ActiveRemark:     m.activeRemark,
+		Protocol:         m.protocol,
+		Stage:            m.stage,
+		Endpoint:         m.endpoint,
+		InnerEndpoint:    m.innerEP,
+		ExitCountry:      m.exitCountry,
+		PsiphonMode:      m.psiphonMode,
+		AvailableRegions: regionsCopy,
+		UptimeSec:        uptime,
+		LastError:        m.lastError,
 	}
 }
 
@@ -171,6 +187,24 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 		opts.ListenPort = DefaultListenPort
 	}
 
+	ac := NormalizeConfig(p)
+	if ac.PsiphonMode != "" && ac.Psiphon != nil {
+		if raw := strings.TrimSpace(ac.Psiphon.CustomConfigJSON); raw != "" {
+			cfgPath := filepath.Join(aetherDir, "aether-psiphon-overlay.json")
+			if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+				return fmt.Errorf("write aether psiphon overlay: %w", err)
+			}
+			opts.PsiphonConfigPath = cfgPath
+		}
+		if entries := strings.TrimSpace(ac.Psiphon.ServerEntries); entries != "" {
+			entriesPath := filepath.Join(aetherDir, "aether-psiphon-entries.txt")
+			if err := os.WriteFile(entriesPath, []byte(entries+"\n"), 0o600); err != nil {
+				return fmt.Errorf("write aether psiphon entries: %w", err)
+			}
+			opts.PsiphonServerEntriesPath = entriesPath
+		}
+	}
+
 	args, err := BuildArgs(p, opts)
 	if err != nil {
 		return err
@@ -180,7 +214,6 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 		return err
 	}
 
-	ac := NormalizeConfig(p)
 	pCopy := p
 	m.mu.Lock()
 	m.lastProfile = &pCopy
@@ -193,6 +226,8 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 	m.endpoint = ""
 	m.innerEP = ""
 	m.exitCountry = ""
+	m.psiphonMode = ac.PsiphonMode
+	m.availableRegions = nil
 	m.lastError = ""
 	m.mu.Unlock()
 
@@ -323,8 +358,9 @@ func (m *Manager) probeLoopbackReady(ctx context.Context, cmd *exec.Cmd, port in
 			m.mu.RLock()
 			same := m.running && m.cmd == cmd
 			stage := m.stage
+			psiMode := m.psiphonMode
 			m.mu.RUnlock()
-			if !same || stage == "ready" {
+			if !same || stage == "ready" || psiMode != "" {
 				return
 			}
 			conn, err := net.DialTimeout("tcp", addr, 400*time.Millisecond)
@@ -386,6 +422,13 @@ func (m *Manager) pipeOutput(r io.Reader, defaultLevel, protocol string) {
 			cc := strings.ToUpper(match[1])
 			if m.exitCountry != cc {
 				m.exitCountry = cc
+				changed = true
+			}
+		}
+		if match := psiRegionsRe.FindStringSubmatch(line); len(match) == 2 {
+			fields := strings.Fields(match[1])
+			if len(fields) > 0 {
+				m.availableRegions = fields
 				changed = true
 			}
 		}

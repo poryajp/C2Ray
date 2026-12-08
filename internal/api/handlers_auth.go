@@ -35,10 +35,12 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, authenticated := s.sessionTokenFromRequest(r)
+	loopbackBypass := s.isLoopbackBypass(r)
 	ip := s.clientIP(r)
 	resp := map[string]any{
 		"configured":           configured,
-		"authenticated":        authenticated,
+		"authenticated":        authenticated || loopbackBypass,
+		"loopback_bypass":      loopbackBypass,
 		"setup_token_required": !configured && !auth.IsPrivateIP(ip),
 	}
 	if rem := s.auth.LockoutRemaining(ip); rem > 0 {
@@ -247,4 +249,37 @@ func (s *Server) clientIP(r *http.Request) string {
 		}
 	}
 	return peer
+}
+
+// isLoopbackBypass returns true only for direct loopback requests (127.0.0.1 / ::1 / localhost)
+// without proxy forwarding headers and addressed to a loopback Host header.
+func (s *Server) isLoopbackBypass(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" ||
+		strings.TrimSpace(r.Header.Get("CF-Connecting-IP")) != "" ||
+		strings.TrimSpace(r.Header.Get("X-Real-IP")) != "" {
+		return false
+	}
+
+	peerRaw := strings.TrimSuffix(strings.TrimPrefix(s.peerIP(r), "["), "]")
+	peerAddr, err := netip.ParseAddr(peerRaw)
+	if err != nil || !peerAddr.Unmap().IsLoopback() {
+		return false
+	}
+
+	clientRaw := strings.TrimSuffix(strings.TrimPrefix(s.clientIP(r), "["), "]")
+	clientAddr, err := netip.ParseAddr(clientRaw)
+	if err != nil || !clientAddr.Unmap().IsLoopback() {
+		return false
+	}
+
+	host := strings.TrimSpace(r.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	hostAddr, err := netip.ParseAddr(host)
+	return err == nil && hostAddr.Unmap().IsLoopback()
 }

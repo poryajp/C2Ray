@@ -196,6 +196,13 @@ func Serialize(p model.Profile) (string, error) {
 		return fmt.Sprintf("wireguard://%s@%s?%s%s", url.QueryEscape(p.Settings.WGSecretKey), hostPort, q.Encode(), frag), nil
 
 	case "hysteria2", "hy2":
+		if p.Settings.Hysteria != nil {
+			ov := strings.TrimSpace(p.Settings.Hysteria.ServerOverride)
+			lowOv := strings.ToLower(ov)
+			if strings.HasPrefix(lowOv, "realm://") || strings.HasPrefix(lowOv, "realm+http://") {
+				return ov + frag, nil
+			}
+		}
 		q := url.Values{}
 		if p.Settings.SNI != "" {
 			q.Set("sni", p.Settings.SNI)
@@ -240,7 +247,7 @@ func Serialize(p model.Profile) (string, error) {
 			q.Set("udphopInterval", p.Settings.HyUDPHopInterval)
 		}
 		if p.Settings.PinnedPeerCertSha256 != "" {
-			q.Set("pcs", p.Settings.PinnedPeerCertSha256)
+			q.Set("pinSHA256", p.Settings.PinnedPeerCertSha256)
 		}
 		if p.Settings.VerifyPeerCertByName != "" {
 			q.Set("vcn", p.Settings.VerifyPeerCertByName)
@@ -251,7 +258,46 @@ func Serialize(p model.Profile) (string, error) {
 		if p.Settings.FinalMaskJSON != "" {
 			q.Set("fm", p.Settings.FinalMaskJSON)
 		}
-		return fmt.Sprintf("hysteria2://%s@%s?%s%s", url.QueryEscape(p.Settings.Password), hostPort, q.Encode(), frag), nil
+		if p.Settings.HyCore != "" {
+			q.Set("core", p.Settings.HyCore)
+		}
+		if hc := p.Settings.Hysteria; hc != nil {
+			if hc.FastOpen {
+				q.Set("fastOpen", "1")
+			}
+			if hc.Lazy {
+				q.Set("lazy", "1")
+			}
+			if hc.BBRProfile != "" {
+				q.Set("bbrProfile", hc.BBRProfile)
+			}
+			if hc.MinHopInterval != "" {
+				q.Set("minHopInterval", hc.MinHopInterval)
+			}
+			if hc.MaxHopInterval != "" {
+				q.Set("maxHopInterval", hc.MaxHopInterval)
+			}
+			if hc.GeckoMinPacketSize > 0 {
+				q.Set("geckoMinPacketSize", strconv.Itoa(hc.GeckoMinPacketSize))
+			}
+			if hc.GeckoMaxPacketSize > 0 {
+				q.Set("geckoMaxPacketSize", strconv.Itoa(hc.GeckoMaxPacketSize))
+			}
+			if hc.DisableChromeParrot {
+				q.Set("disableChromeParrot", "1")
+			}
+			if hc.DisableLossCompensation {
+				q.Set("disableLossCompensation", "1")
+			}
+			if hc.RunMode != "" {
+				q.Set("runMode", hc.RunMode)
+			}
+		}
+		authPart := url.QueryEscape(p.Settings.Password)
+		if idx := strings.Index(p.Settings.Password, ":"); idx >= 0 {
+			authPart = url.QueryEscape(p.Settings.Password[:idx]) + ":" + url.QueryEscape(p.Settings.Password[idx+1:])
+		}
+		return fmt.Sprintf("hysteria2://%s@%s?%s%s", authPart, hostPort, q.Encode(), frag), nil
 
 	case "aether":
 		ac := p.Settings.Aether
@@ -370,14 +416,164 @@ func Serialize(p model.Profile) (string, error) {
 		if p.Settings.FinalMaskJSON != "" {
 			q.Set("fm", p.Settings.FinalMaskJSON)
 		}
+		if ac.PsiphonMode != "" && ac.PsiphonMode != "off" {
+			q.Set("psiphon", ac.PsiphonMode)
+			encodePsiphonQuery(q, ac.Psiphon, "psiphon_")
+		}
 		endpoint := ""
 		if !twoHops && strings.TrimSpace(p.Address) != "" && p.Port > 0 {
 			endpoint = net.JoinHostPort(strings.TrimSpace(p.Address), strconv.Itoa(p.Port))
 		}
 		return fmt.Sprintf("aether://%s?%s%s", endpoint, q.Encode(), frag), nil
 
+	case "psiphon":
+		q := url.Values{}
+		encodePsiphonQuery(q, p.Settings.Psiphon, "")
+		host := ""
+		if p.Settings.Psiphon != nil && p.Settings.Psiphon.Region != "" {
+			host = strings.ToUpper(p.Settings.Psiphon.Region)
+		}
+		return fmt.Sprintf("psiphon://%s?%s%s", host, q.Encode(), frag), nil
+
+	case "firefoxvpn", "ffvpn", "armanvpn":
+		q := url.Values{}
+		fc := p.Settings.FirefoxVPN
+		if fc == nil {
+			fc = &model.FirefoxVPNProfileConfig{SelectionMode: "fastest", Transport: "h2"}
+		}
+		mode := strings.ToLower(strings.TrimSpace(fc.SelectionMode))
+		if mode == "" {
+			mode = "fastest"
+		}
+		q.Set("mode", mode)
+		userInfo := mode
+		targetHostPort := "vpn.mozilla.org:443"
+		switch mode {
+		case "country":
+			cc := strings.ToUpper(strings.TrimSpace(fc.Country))
+			if cc != "" {
+				q.Set("country", cc)
+				userInfo = cc
+			}
+		case "server":
+			if srv := strings.TrimSpace(fc.Server); srv != "" {
+				targetHostPort = srv
+				userInfo = "server"
+			}
+		}
+		if fc.Transport != "" {
+			q.Set("transport", strings.ToLower(fc.Transport))
+		}
+		if fc.IPVersion != "" && fc.IPVersion != "auto" {
+			q.Set("ip", strings.ToLower(fc.IPVersion))
+		}
+		if fc.UpstreamConnections > 1 {
+			q.Set("upconns", strconv.Itoa(fc.UpstreamConnections))
+		}
+		if fc.MaxConnections > 0 && fc.MaxConnections != 256 {
+			q.Set("maxconns", strconv.Itoa(fc.MaxConnections))
+		}
+		if fc.IdleSleep != "" && fc.IdleSleep != "15m" {
+			q.Set("idle", fc.IdleSleep)
+		}
+		if fc.HelloSplit != "" && fc.HelloSplit != "auto" {
+			q.Set("split", fc.HelloSplit)
+		}
+		if fc.SharedRelayEnabled != nil && !*fc.SharedRelayEnabled {
+			q.Set("shared_relay", "0")
+		}
+		if fc.APIRelay != "" {
+			q.Set("relay", fc.APIRelay)
+			if fc.APIRelayEnabled {
+				q.Set("relay_on", "1")
+			} else {
+				q.Set("relay_on", "0")
+			}
+		}
+		if fc.APIRelayECH != "" && fc.APIRelayECH != "on" {
+			q.Set("ech", fc.APIRelayECH)
+		}
+		if fc.APIRelayECHConfig != "" {
+			q.Set("ech_cfg", fc.APIRelayECHConfig)
+		}
+		if fc.WarpEnabled != nil && !*fc.WarpEnabled {
+			q.Set("warp", "0")
+		}
+		if fc.WarpAlways {
+			q.Set("warp_always", "1")
+		}
+		if fc.WarpOnly {
+			q.Set("warp_only", "1")
+		}
+		if len(fc.DNSServers) > 0 {
+			q.Set("dns", strings.Join(fc.DNSServers, ","))
+		}
+		if fc.DNSFallbackToSystem != nil && !*fc.DNSFallbackToSystem {
+			q.Set("dns_fallback", "0")
+		}
+		if fc.SwitchThresholdPercent >= 50 && fc.SwitchThresholdPercent <= 100 && fc.SwitchThresholdPercent != 95 {
+			q.Set("threshold", strconv.FormatFloat(fc.SwitchThresholdPercent, 'f', -1, 64))
+		}
+		return fmt.Sprintf("firefoxvpn://%s@%s?%s%s", url.QueryEscape(userInfo), targetHostPort, q.Encode(), frag), nil
+
+	case "dnstunnel":
+		return serializeDNSTunnel(p)
+
 	default:
 		return "", fmt.Errorf("cannot serialize protocol %q", p.Protocol)
+	}
+}
+
+func encodePsiphonQuery(q url.Values, pc *model.PsiphonProfileConfig, prefix string) {
+	if pc == nil {
+		return
+	}
+	if pc.RunMode != "" && pc.RunMode != "bridge" {
+		q.Set(prefix+"run_mode", pc.RunMode)
+	}
+	if pc.Region != "" {
+		q.Set(prefix+"region", strings.ToUpper(pc.Region))
+	}
+	if pc.Mode != "" && pc.Mode != "auto" {
+		q.Set(prefix+"mode", pc.Mode)
+	}
+	if len(pc.LimitProtocols) > 0 {
+		q.Set(prefix+"limit_protocols", strings.Join(pc.LimitProtocols, ","))
+	}
+	if len(pc.CDNSets) > 0 {
+		q.Set(prefix+"cdn_sets", strings.Join(pc.CDNSets, ","))
+	}
+	if pc.CDNIPs != "" {
+		q.Set(prefix+"cdn_ips", pc.CDNIPs)
+	}
+	if pc.CDNSNI != "" {
+		q.Set(prefix+"cdn_sni", pc.CDNSNI)
+	}
+	if pc.UseBuiltInCDNSpec != nil {
+		if *pc.UseBuiltInCDNSpec {
+			q.Set(prefix+"use_builtin_cdn_spec", "1")
+		} else {
+			q.Set(prefix+"use_builtin_cdn_spec", "0")
+		}
+	}
+	if pc.DisableTactics != nil {
+		if *pc.DisableTactics {
+			q.Set(prefix+"disable_tactics", "1")
+		} else {
+			q.Set(prefix+"disable_tactics", "0")
+		}
+	}
+	if pc.ReadyTimeoutSecs > 0 && pc.ReadyTimeoutSecs != 180 {
+		q.Set(prefix+"ready_secs", strconv.Itoa(pc.ReadyTimeoutSecs))
+	}
+	if pc.ServerListURL != "" {
+		q.Set(prefix+"server_list_url", pc.ServerListURL)
+	}
+	if pc.PropagationChannelID != "" {
+		q.Set(prefix+"propagation_channel_id", pc.PropagationChannelID)
+	}
+	if pc.SponsorID != "" {
+		q.Set(prefix+"sponsor_id", pc.SponsorID)
 	}
 }
 

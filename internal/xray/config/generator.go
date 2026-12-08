@@ -15,11 +15,17 @@ import (
 
 // GenerateOptions specifies runtime generation parameters outside AppSettings.
 type GenerateOptions struct {
-	APIPort              int
-	AetherPort           int
-	AetherUpstreamPort   int
-	TUNBypassPort        int
-	AssetsDir            string
+	APIPort                int
+	AetherPort             int
+	AetherUpstreamPort     int
+	PsiphonPort            int
+	PsiphonUpstreamPort    int
+	HysteriaPort           int
+	DNSTunnelPort          int
+	FirefoxVPNPort         int
+	FirefoxVPNUpstreamPort int
+	TUNBypassPort          int
+	AssetsDir              string
 	TestOnly             bool
 	TargetOS             string
 	TUNInterfaceOverride string
@@ -100,6 +106,250 @@ func FindActiveAetherProfile(p model.Profile, opts GenerateOptions) (*model.Prof
 	return nil, nil
 }
 
+// FindActiveDNSTunnelProfile scans the active profile (or balancer members, relay hops, and enabled pinned inbounds)
+// to locate a DNS tunnel profile that requires the companion DNS tunnel manager.
+func FindActiveDNSTunnelProfile(p model.Profile, opts GenerateOptions) *model.Profile {
+	checkChain := func(root model.Profile) *model.Profile {
+		if root.IsCustom || root.Protocol == "" {
+			return nil
+		}
+		visited := map[int64]bool{}
+		cur := root
+		for depth := 0; depth < 6; depth++ {
+			if cur.ID > 0 {
+				if visited[cur.ID] {
+					break
+				}
+				visited[cur.ID] = true
+			}
+			if model.IsDNSTunnelProfile(cur) {
+				dCopy := cur
+				return &dCopy
+			}
+			if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
+				break
+			}
+			next, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]
+			if !ok || next.IsCustom {
+				break
+			}
+			cur = next
+		}
+		return nil
+	}
+
+	if opts.Balancer != nil && len(opts.BalancerMembers) > 0 {
+		for _, m := range opts.BalancerMembers {
+			if d := checkChain(m); d != nil {
+				return d
+			}
+		}
+	} else {
+		if d := checkChain(p); d != nil {
+			return d
+		}
+	}
+
+	for _, ex := range opts.ExtraInbounds {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if target, ok := opts.AllProfiles[*ex.TargetProfileID]; ok {
+			if d := checkChain(target); d != nil {
+				return d
+			}
+		}
+	}
+	return nil
+}
+
+// FindActiveHysteriaProfile scans the active profile (or balancer members, relay hops, and enabled pinned inbounds)
+// to locate a native Hysteria 2 profile that requires the companion Hysteria subprocess.
+func FindActiveHysteriaProfile(p model.Profile, opts GenerateOptions) *model.Profile {
+	checkChain := func(root model.Profile) *model.Profile {
+		if root.IsCustom || root.Protocol == "" {
+			return nil
+		}
+		visited := map[int64]bool{}
+		cur := root
+		for depth := 0; depth < 6; depth++ {
+			if cur.ID > 0 {
+				if visited[cur.ID] {
+					break
+				}
+				visited[cur.ID] = true
+			}
+			if model.IsNativeHysteriaProfile(cur) {
+				hCopy := cur
+				return &hCopy
+			}
+			if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
+				break
+			}
+			next, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]
+			if !ok || next.IsCustom {
+				break
+			}
+			cur = next
+		}
+		return nil
+	}
+
+	if opts.Balancer != nil && len(opts.BalancerMembers) > 0 {
+		for _, m := range opts.BalancerMembers {
+			if h := checkChain(m); h != nil {
+				return h
+			}
+		}
+	} else {
+		if h := checkChain(p); h != nil {
+			return h
+		}
+	}
+
+	for _, ex := range opts.ExtraInbounds {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if target, ok := opts.AllProfiles[*ex.TargetProfileID]; ok {
+			if h := checkChain(target); h != nil {
+				return h
+			}
+		}
+	}
+	return nil
+}
+
+// FindActivePsiphonProfile scans the active profile (or balancer members, relay hops, and enabled pinned inbounds)
+// to locate a standalone Psiphon profile that requires the companion psiphon-tunnel-core subprocess.
+// If that Psiphon profile itself chains over an upstream profile via dialer_proxy_id, that upstream profile is returned as the second value.
+func FindActivePsiphonProfile(p model.Profile, opts GenerateOptions) (*model.Profile, *model.Profile) {
+	checkChain := func(root model.Profile) (*model.Profile, *model.Profile) {
+		if root.IsCustom || root.Protocol == "" {
+			return nil, nil
+		}
+		visited := map[int64]bool{}
+		cur := root
+		for depth := 0; depth < 6; depth++ {
+			if cur.ID > 0 {
+				if visited[cur.ID] {
+					break
+				}
+				visited[cur.ID] = true
+			}
+			if model.IsPsiphonProtocol(cur.Protocol) {
+				pCopy := cur
+				var upstream *model.Profile
+				if cur.Settings.DialerProxyID != nil && *cur.Settings.DialerProxyID > 0 {
+					if up, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]; ok && !up.IsCustom && !model.IsPsiphonProtocol(up.Protocol) && up.ID != cur.ID {
+						upCopy := up
+						upstream = &upCopy
+					}
+				}
+				return &pCopy, upstream
+			}
+			if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
+				break
+			}
+			next, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]
+			if !ok || next.IsCustom {
+				break
+			}
+			cur = next
+		}
+		return nil, nil
+	}
+
+	if opts.Balancer != nil && len(opts.BalancerMembers) > 0 {
+		for _, m := range opts.BalancerMembers {
+			if ps, u := checkChain(m); ps != nil {
+				return ps, u
+			}
+		}
+	} else {
+		if ps, u := checkChain(p); ps != nil {
+			return ps, u
+		}
+	}
+
+	for _, ex := range opts.ExtraInbounds {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if target, ok := opts.AllProfiles[*ex.TargetProfileID]; ok {
+			if ps, u := checkChain(target); ps != nil {
+				return ps, u
+			}
+		}
+	}
+	return nil, nil
+}
+
+// FindActiveFirefoxVPNProfile scans the active profile (or balancer members, relay hops, and enabled pinned inbounds)
+// to locate a Firefox VPN profile that requires the companion arman-vpn-core subprocess.
+// If that Firefox VPN profile itself chains over an upstream profile via dialer_proxy_id, that upstream profile is returned as the second value.
+func FindActiveFirefoxVPNProfile(p model.Profile, opts GenerateOptions) (*model.Profile, *model.Profile) {
+	checkChain := func(root model.Profile) (*model.Profile, *model.Profile) {
+		if root.IsCustom || root.Protocol == "" {
+			return nil, nil
+		}
+		visited := map[int64]bool{}
+		cur := root
+		for depth := 0; depth < 6; depth++ {
+			if cur.ID > 0 {
+				if visited[cur.ID] {
+					break
+				}
+				visited[cur.ID] = true
+			}
+			if model.IsFirefoxVPNProtocol(cur.Protocol) {
+				fCopy := cur
+				var upstream *model.Profile
+				if cur.Settings.DialerProxyID != nil && *cur.Settings.DialerProxyID > 0 {
+					if up, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]; ok && !up.IsCustom && !model.IsFirefoxVPNProtocol(up.Protocol) && up.ID != cur.ID {
+						upCopy := up
+						upstream = &upCopy
+					}
+				}
+				return &fCopy, upstream
+			}
+			if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
+				break
+			}
+			next, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]
+			if !ok || next.IsCustom {
+				break
+			}
+			cur = next
+		}
+		return nil, nil
+	}
+
+	if opts.Balancer != nil && len(opts.BalancerMembers) > 0 {
+		for _, m := range opts.BalancerMembers {
+			if ff, u := checkChain(m); ff != nil {
+				return ff, u
+			}
+		}
+	} else {
+		if ff, u := checkChain(p); ff != nil {
+			return ff, u
+		}
+	}
+
+	for _, ex := range opts.ExtraInbounds {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if target, ok := opts.AllProfiles[*ex.TargetProfileID]; ok {
+			if ff, u := checkChain(target); ff != nil {
+				return ff, u
+			}
+		}
+	}
+	return nil, nil
+}
+
 // BuildOutboundChain constructs the target outbound plus any upstream relay outbounds referenced via dialer_proxy_id.
 // The returned slice always has the primary outbound at index 0, followed by relay hops (cycle-protected up to 4 hops).
 func BuildOutboundChain(
@@ -145,9 +395,14 @@ func buildOutboundChainWithBypass(
 
 	cur := p
 	for depth := 0; depth < 4; depth++ {
-		// An Aether profile's dialer_proxy_id is bridged via Aether's --upstream flag -> Xray's aether-upstream-in
-		// rather than wrapping the local 127.0.0.1 SOCKS dial with sockopt.dialerProxy.
-		if strings.EqualFold(cur.Protocol, "aether") {
+		// An Aether, native Hysteria, DNS tunnel, Psiphon, or Firefox VPN profile terminates Xray-level dialerProxy chaining,
+		// but we still validate UDP-only targets chained over a Psiphon carrier before breaking.
+		if strings.EqualFold(cur.Protocol, "aether") || model.IsNativeHysteriaProfile(cur) || model.IsDNSTunnelProfile(cur) || model.IsPsiphonProtocol(cur.Protocol) || model.IsFirefoxVPNProtocol(cur.Protocol) {
+			if cur.Settings.DialerProxyID != nil && *cur.Settings.DialerProxyID > 0 {
+				if relay, ok := allProfiles[*cur.Settings.DialerProxyID]; ok && model.IsUDPOnlyTarget(cur) && model.IsPsiphonCarrier(relay) {
+					return nil, fmt.Errorf("profile %q (%s) requires UDP transport and cannot be chained over Psiphon (%q), which only carries TCP", cur.Remark, cur.Protocol, relay.Remark)
+				}
+			}
 			break
 		}
 		if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
@@ -160,6 +415,9 @@ func buildOutboundChainWithBypass(
 		relay, ok := allProfiles[relayID]
 		if !ok || relay.IsCustom {
 			break
+		}
+		if model.IsUDPOnlyTarget(cur) && model.IsPsiphonCarrier(relay) {
+			return nil, fmt.Errorf("profile %q (%s) requires UDP transport and cannot be chained over Psiphon (%q), which only carries TCP", cur.Remark, cur.Protocol, relay.Remark)
 		}
 		visited[relayID] = true
 		hops = append(hops, hop{
@@ -414,6 +672,28 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 		}
 		return wgOut, nil
 	case "hysteria2", "hy2":
+		if model.IsNativeHysteriaProfile(p) {
+			hyPort := settings.Core.HysteriaListenPort
+			if hyPort <= 0 {
+				hyPort = 1829
+			}
+			ob := map[string]any{
+				"tag":      tag,
+				"protocol": "socks",
+				"settings": map[string]any{
+					"servers": []any{
+						map[string]any{
+							"address": "127.0.0.1",
+							"port":    hyPort,
+						},
+					},
+				},
+			}
+			if !strings.HasPrefix(tag, "dialer-") {
+				ob["targetStrategy"] = "ForceIPv4v6"
+			}
+			return ob, nil
+		}
 		out = map[string]any{
 			"tag":      tag,
 			"protocol": "hysteria",
@@ -427,6 +707,9 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 		aetherPort := settings.Core.AetherListenPort
 		if aetherPort <= 0 {
 			aetherPort = 1819
+		}
+		if p.Settings.Aether != nil && strings.EqualFold(strings.TrimSpace(p.Settings.Aether.PsiphonMode), "chain") {
+			aetherPort++
 		}
 		ob := map[string]any{
 			"tag":      tag,
@@ -447,6 +730,61 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			ob["targetStrategy"] = "ForceIPv4v6"
 		}
 		return ob, nil
+	case "psiphon":
+		psiPort := settings.Core.PsiphonListenPort
+		if psiPort <= 0 {
+			psiPort = 1821
+		}
+		// Never set targetStrategy on psiphon SOCKS outbounds: let Psiphon resolve target domains remotely.
+		return map[string]any{
+			"tag":      tag,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"servers": []any{
+					map[string]any{
+						"address": "127.0.0.1",
+						"port":    psiPort,
+					},
+				},
+			},
+		}, nil
+	case "dnstunnel", "dns-tunnel":
+		dnsPort := settings.Core.DNSTunnelListenPort
+		if dnsPort <= 0 {
+			dnsPort = 1839
+		}
+		// Never set targetStrategy on dnstunnel SOCKS outbounds: let the remote DNS tunnel
+		// server resolve target domains without local DNS poisoning or firewall blocks.
+		return map[string]any{
+			"tag":      tag,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"servers": []any{
+					map[string]any{
+						"address": "127.0.0.1",
+						"port":    dnsPort,
+					},
+				},
+			},
+		}, nil
+	case "firefoxvpn", "ffvpn", "armanvpn":
+		ffPort := settings.Core.FirefoxVPNListenPort
+		if ffPort <= 0 {
+			ffPort = 1849
+		}
+		// Never set targetStrategy on firefoxvpn SOCKS outbounds: let Mozilla's exit resolve target domains remotely.
+		return map[string]any{
+			"tag":      tag,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"servers": []any{
+					map[string]any{
+						"address": "127.0.0.1",
+						"port":    ffPort,
+					},
+				},
+			},
+		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported outbound protocol %q", p.Protocol)
 	}
@@ -509,7 +847,7 @@ func buildMinimalStreamSettingsWithBypass(finalMaskJSON, sockoptJSON string, fra
 
 func shouldSkipMux(p model.Profile) bool {
 	proto := strings.ToLower(strings.TrimSpace(p.Protocol))
-	if proto == "hysteria2" || proto == "hy2" || proto == "wireguard" || proto == "wg" || proto == "aether" {
+	if proto == "hysteria2" || proto == "hy2" || proto == "wireguard" || proto == "wg" || proto == "aether" || proto == "dnstunnel" || proto == "dns-tunnel" || proto == "psiphon" || proto == "firefoxvpn" || proto == "ffvpn" || proto == "armanvpn" {
 		return true
 	}
 	if proto == "vless" && strings.Contains(strings.ToLower(p.Settings.Flow), "vision") {
@@ -927,6 +1265,16 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	} else if settings.Core.AetherListenPort <= 0 {
 		settings.Core.AetherListenPort = 1819
 	}
+	if opts.PsiphonPort > 0 {
+		settings.Core.PsiphonListenPort = opts.PsiphonPort
+	} else if settings.Core.PsiphonListenPort <= 0 {
+		settings.Core.PsiphonListenPort = 1821
+	}
+	if opts.HysteriaPort > 0 {
+		settings.Core.HysteriaListenPort = opts.HysteriaPort
+	} else if settings.Core.HysteriaListenPort <= 0 {
+		settings.Core.HysteriaListenPort = 1829
+	}
 	targetOS := strings.ToLower(strings.TrimSpace(opts.TargetOS))
 	if targetOS == "" {
 		targetOS = runtime.GOOS
@@ -1181,7 +1529,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	// If an active/chained Aether profile itself chains over an upstream Xray server (dialer_proxy_id),
 	// expose a loopback SOCKS5 bridge (aether-upstream-in -> aether-upstream-out) for Aether's --upstream flag.
 	var aetherUpstreamRule map[string]any
-	if aetherProf, upstreamProf := FindActiveAetherProfile(p, opts); aetherProf != nil && upstreamProf != nil {
+	if aetherProf, upstreamProf := FindActiveAetherProfile(p, opts); aetherProf != nil && upstreamProf != nil && !model.IsPsiphonProtocol(upstreamProf.Protocol) && !model.IsFirefoxVPNProtocol(upstreamProf.Protocol) {
 		upPort := opts.AetherUpstreamPort
 		if upPort <= 0 {
 			upPort = settings.Core.AetherListenPort + 3
@@ -1206,6 +1554,76 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 				"type":        "field",
 				"inboundTag":  []string{"aether-upstream-in"},
 				"outboundTag": "aether-upstream-out",
+			}
+		}
+	}
+
+	// If an active/chained Psiphon profile itself chains over an upstream Xray server (including WireGuard/WARP),
+	// expose a loopback SOCKS5 bridge (psiphon-upstream-in -> psiphon-upstream-out) for Psiphon's UpstreamProxyURL.
+	var psiphonUpstreamRule map[string]any
+	if psiProf, psiUp := FindActivePsiphonProfile(p, opts); psiProf != nil && psiUp != nil &&
+		!strings.EqualFold(psiUp.Protocol, "aether") && !model.IsNativeHysteriaProfile(*psiUp) && !model.IsDNSTunnelProfile(*psiUp) && !model.IsFirefoxVPNProtocol(psiUp.Protocol) {
+		upPort := opts.PsiphonUpstreamPort
+		if upPort <= 0 {
+			upPort = settings.Core.PsiphonListenPort + 3
+		}
+		inbounds = append(inbounds, map[string]any{
+			"tag":      "psiphon-upstream-in",
+			"listen":   "127.0.0.1",
+			"port":     upPort,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"auth": "noauth",
+				"udp":  true,
+				"ip":   "127.0.0.1",
+			},
+		})
+		upChain, err := buildOutboundChainWithOS(*psiUp, settings, "psiphon-upstream-out", opts.AllProfiles, targetOS)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("Psiphon upstream relay %q error: %v", psiUp.Remark, err))
+		} else {
+			appendUniqueOutbounds(upChain)
+			psiphonUpstreamRule = map[string]any{
+				"type":        "field",
+				"inboundTag":  []string{"psiphon-upstream-in"},
+				"outboundTag": "psiphon-upstream-out",
+			}
+		}
+	}
+
+	// If an active/chained Firefox VPN profile itself chains over an upstream Xray server (VLESS/VMess/Trojan/SS/WG),
+	// expose a loopback SOCKS5 bridge (firefoxvpn-upstream-in -> firefoxvpn-upstream-out) for network.upstream_proxy.
+	var firefoxVPNUpstreamRule map[string]any
+	if ffProf, ffUp := FindActiveFirefoxVPNProfile(p, opts); ffProf != nil && ffUp != nil &&
+		!strings.EqualFold(ffUp.Protocol, "aether") && !model.IsPsiphonProtocol(ffUp.Protocol) && !model.IsNativeHysteriaProfile(*ffUp) && !model.IsDNSTunnelProfile(*ffUp) {
+		upPort := opts.FirefoxVPNUpstreamPort
+		if upPort <= 0 {
+			ffBase := settings.Core.FirefoxVPNListenPort
+			if ffBase <= 0 {
+				ffBase = 1849
+			}
+			upPort = ffBase + 3
+		}
+		inbounds = append(inbounds, map[string]any{
+			"tag":      "firefoxvpn-upstream-in",
+			"listen":   "127.0.0.1",
+			"port":     upPort,
+			"protocol": "socks",
+			"settings": map[string]any{
+				"auth": "noauth",
+				"udp":  true,
+				"ip":   "127.0.0.1",
+			},
+		})
+		upChain, err := buildOutboundChainWithOS(*ffUp, settings, "firefoxvpn-upstream-out", opts.AllProfiles, targetOS)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("Firefox VPN upstream relay %q error: %v", ffUp.Remark, err))
+		} else {
+			appendUniqueOutbounds(upChain)
+			firefoxVPNUpstreamRule = map[string]any{
+				"type":        "field",
+				"inboundTag":  []string{"firefoxvpn-upstream-in"},
+				"outboundTag": "firefoxvpn-upstream-out",
 			}
 		}
 	}
@@ -1261,6 +1679,12 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	}
 	if aetherUpstreamRule != nil {
 		routingRules = append(routingRules, aetherUpstreamRule)
+	}
+	if psiphonUpstreamRule != nil {
+		routingRules = append(routingRules, psiphonUpstreamRule)
+	}
+	if firefoxVPNUpstreamRule != nil {
+		routingRules = append(routingRules, firefoxVPNUpstreamRule)
 	}
 	if len(pinnedRules) > 0 {
 		routingRules = append(routingRules, pinnedRules...)

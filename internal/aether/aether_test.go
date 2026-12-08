@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -107,7 +108,7 @@ func TestBuildArgsProtocolsAndRestrictions(t *testing.T) {
 		t.Fatalf("unexpected gool args: %s", gJoined)
 	}
 
-	// Tor and Psiphon flags must be rejected in custom args
+	// Tor flags must still be rejected in custom args, while --psiphon is allowed and receives --psiphon-bin
 	badProf := model.Profile{
 		Protocol: "aether",
 		Settings: model.ProfileSettings{
@@ -117,9 +118,95 @@ func TestBuildArgsProtocolsAndRestrictions(t *testing.T) {
 	if _, err := BuildArgs(badProf, RunOptions{ListenPort: 1819}); err == nil {
 		t.Fatalf("expected --tor custom flag to be rejected")
 	}
-	badProf.Settings.Aether.CustomArgs = "--masque --psiphon"
-	if _, err := BuildArgs(badProf, RunOptions{ListenPort: 1819}); err == nil {
-		t.Fatalf("expected --psiphon custom flag to be rejected")
+	psiCustomProf := model.Profile{
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{CustomArgs: "--masque --psiphon"},
+		},
+	}
+	psiCustomArgs, err := BuildArgs(psiCustomProf, RunOptions{ListenPort: 1819, PsiphonBinPath: "/data/bin/psiphon-tunnel-core"})
+	if err != nil {
+		t.Fatalf("expected --psiphon custom flag to be allowed, got: %v", err)
+	}
+	if !strings.Contains(strings.Join(psiCustomArgs, " "), "--psiphon-bin /data/bin/psiphon-tunnel-core") {
+		t.Fatalf("expected --psiphon-bin auto-injected, got: %v", psiCustomArgs)
+	}
+
+	// Structured Psiphon modes: chain, reverse, only
+	chainProf := model.Profile{
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{
+				Protocol:    "masque",
+				PsiphonMode: "chain",
+				Psiphon: &model.PsiphonProfileConfig{
+					Region:  "de",
+					Mode:    "cdn",
+					CDNSets: []string{"built-in-cloudflare"},
+				},
+			},
+		},
+	}
+	cArgs, err := BuildArgs(chainProf, RunOptions{ListenPort: 1819, PsiphonBindPort: 1820, PsiphonBinPath: "/bin/psi"})
+	if err != nil {
+		t.Fatalf("chain BuildArgs error: %v", err)
+	}
+	cJoined := strings.Join(cArgs, " ")
+	for _, want := range []string{"--psiphon", "--psiphon-bind 127.0.0.1:1820", "--psiphon-bin /bin/psi", "--psiphon-region DE", "--psiphon-mode cdn", "--psiphon-cdn-sets built-in-cloudflare"} {
+		if !strings.Contains(cJoined, want) {
+			t.Fatalf("expected %q in chain args: %s", want, cJoined)
+		}
+	}
+
+	revProf := model.Profile{
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{
+				Protocol:    "masque",
+				Transport:   "h3",
+				PsiphonMode: "reverse",
+			},
+		},
+	}
+	rArgs, err := BuildArgs(revProf, RunOptions{ListenPort: 1819, PsiphonBinPath: "/bin/psi"})
+	if err != nil {
+		t.Fatalf("reverse BuildArgs error: %v", err)
+	}
+	rJoined := strings.Join(rArgs, " ")
+	if !strings.Contains(rJoined, "--psiphon-reverse") || !strings.Contains(rJoined, "--h2") || strings.Contains(rJoined, "--h3") {
+		t.Fatalf("expected --psiphon-reverse to force --h2, got: %s", rJoined)
+	}
+
+	wgRevProf := model.Profile{
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{
+				Protocol:    "wg",
+				PsiphonMode: "reverse",
+			},
+		},
+	}
+	if _, err := BuildArgs(wgRevProf, RunOptions{ListenPort: 1819}); err == nil {
+		t.Fatalf("expected wg + reverse to be rejected")
+	}
+
+	onlyProf := model.Profile{
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{
+				Protocol:    "masque",
+				PsiphonMode: "only",
+				Psiphon:     &model.PsiphonProfileConfig{Region: "nl"},
+			},
+		},
+	}
+	oArgs, err := BuildArgs(onlyProf, RunOptions{ListenPort: 1819, PsiphonBinPath: "/bin/psi"})
+	if err != nil {
+		t.Fatalf("only BuildArgs error: %v", err)
+	}
+	oJoined := strings.Join(oArgs, " ")
+	if !strings.Contains(oJoined, "--psiphon-only") || !strings.Contains(oJoined, "--psiphon-region NL") || strings.Contains(oJoined, "--protocol") {
+		t.Fatalf("unexpected only args: %s", oJoined)
 	}
 }
 
@@ -179,14 +266,23 @@ device_id = "ignored"
 
 func TestInstallFromArchivesIgnoresPTFolder(t *testing.T) {
 	binName := BinaryName()
+	psiName := psiphonBinaryName()
+	torName := "lyrebird"
+	if runtime.GOOS == "windows" {
+		torName = "lyrebird.exe"
+	}
 	binDir := t.TempDir()
 	tmpDir := t.TempDir()
 
-	// 1. Test .zip extraction
+	// 1. Test .zip extraction: extracts aether + pt/psiphon-tunnel-core, skips pt/aether decoy and Tor/lyrebird.
 	var zipBuf bytes.Buffer
 	zw := zip.NewWriter(&zipBuf)
 	ptw, _ := zw.Create("pt/" + binName)
 	_, _ = ptw.Write([]byte("wrong-pt-binary"))
+	psiw, _ := zw.Create("pt/" + psiName)
+	_, _ = psiw.Write([]byte("real-psiphon-zip"))
+	torw, _ := zw.Create("pt/" + torName)
+	_, _ = torw.Write([]byte("tor-must-be-skipped"))
 	bw, _ := zw.Create(binName)
 	_, _ = bw.Write([]byte("real-aether-zip"))
 	_ = zw.Close()
@@ -199,6 +295,13 @@ func TestInstallFromArchivesIgnoresPTFolder(t *testing.T) {
 	if string(got) != "real-aether-zip" {
 		t.Fatalf("unexpected zip binary content: %q", string(got))
 	}
+	gotPsi, err := os.ReadFile(filepath.Join(binDir, psiName))
+	if err != nil || string(gotPsi) != "real-psiphon-zip" {
+		t.Fatalf("expected psiphon binary extracted from zip, err=%v got=%q", err, string(gotPsi))
+	}
+	if _, err := os.Stat(filepath.Join(binDir, torName)); !os.IsNotExist(err) {
+		t.Fatalf("tor binary %s must NEVER be extracted", torName)
+	}
 
 	// 2. Test .tar.gz extraction
 	var tarBuf bytes.Buffer
@@ -208,7 +311,9 @@ func TestInstallFromArchivesIgnoresPTFolder(t *testing.T) {
 		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(content))})
 		_, _ = tw.Write([]byte(content))
 	}
-	writeTarEntry("pt/psiphon-tunnel-core", "ignored")
+	writeTarEntry("pt/"+binName, "ignored-decoy")
+	writeTarEntry("pt/"+psiName, "real-psiphon-targz")
+	writeTarEntry("pt/"+torName, "tor-must-be-skipped")
 	writeTarEntry(binName, "real-aether-targz")
 	_ = tw.Close()
 	_ = gzw.Close()
@@ -220,5 +325,12 @@ func TestInstallFromArchivesIgnoresPTFolder(t *testing.T) {
 	got2, _ := os.ReadFile(info2.Path)
 	if string(got2) != "real-aether-targz" {
 		t.Fatalf("unexpected tar.gz binary content: %q", string(got2))
+	}
+	gotPsi2, err := os.ReadFile(filepath.Join(binDir, psiName))
+	if err != nil || string(gotPsi2) != "real-psiphon-targz" {
+		t.Fatalf("expected psiphon binary extracted from tar.gz, err=%v got=%q", err, string(gotPsi2))
+	}
+	if _, err := os.Stat(filepath.Join(binDir, torName)); !os.IsNotExist(err) {
+		t.Fatalf("tor binary %s must NEVER be extracted", torName)
 	}
 }

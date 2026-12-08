@@ -2,13 +2,16 @@ import { ArrowDown, ArrowUp, Clock, Cpu, Network, Radio, ShieldCheck } from "luc
 import { motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "../lib/i18n";
-import type { AetherStatus, BootstrapResponse, CoreStatus, HealthResponse } from "../lib/types";
+import type { AetherStatus, BootstrapResponse, CoreStatus, DNSTunnelStatus, HealthResponse, HysteriaStatus, PsiphonStatus } from "../lib/types";
 import { CountryFlag, FlagText } from "./FlagText";
 
 interface StatusDockProps {
   bootstrap: BootstrapResponse | null;
   coreStatus: CoreStatus | null;
   aetherStatus?: AetherStatus | null;
+  psiphonStatus?: PsiphonStatus | null;
+  hysteriaStatus?: HysteriaStatus | null;
+  dnstunnelStatus?: DNSTunnelStatus | null;
   health: HealthResponse | null;
 }
 
@@ -46,7 +49,7 @@ function formatUptime(seconds?: number): string {
   return `${secs}s`;
 }
 
-export function StatusDock({ bootstrap, coreStatus, aetherStatus, health }: StatusDockProps) {
+export function StatusDock({ bootstrap, coreStatus, aetherStatus, psiphonStatus, hysteriaStatus, dnstunnelStatus, health }: StatusDockProps) {
   const { t } = useI18n();
   const inbounds = bootstrap?.settings.inbounds;
   const ver = bootstrap?.version;
@@ -93,7 +96,9 @@ export function StatusDock({ bootstrap, coreStatus, aetherStatus, health }: Stat
       <div className="flex flex-wrap items-center gap-2">
         <span
           className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium ring-1 ${
-            coreStatus?.running
+            coreStatus?.running ||
+            (hysteriaStatus?.running && hysteriaStatus.mode === "standalone") ||
+            (psiphonStatus?.running && psiphonStatus.mode === "standalone")
               ? "bg-emerald-500/10 text-[var(--status-success)] ring-emerald-500/25"
               : "bg-[var(--bg-muted)] text-[var(--text-secondary)] ring-[var(--border-subtle)]"
           }`}
@@ -103,6 +108,18 @@ export function StatusDock({ bootstrap, coreStatus, aetherStatus, health }: Stat
             {coreStatus?.running ? (
               coreStatus.active_remark ? (
                 <FlagText text={coreStatus.active_remark} />
+              ) : (
+                t("dock.connected")
+              )
+            ) : hysteriaStatus?.running && hysteriaStatus.mode === "standalone" ? (
+              hysteriaStatus.active_remark ? (
+                <FlagText text={hysteriaStatus.active_remark} />
+              ) : (
+                t("dock.connected")
+              )
+            ) : psiphonStatus?.running && psiphonStatus.mode === "standalone" ? (
+              psiphonStatus.active_remark ? (
+                <FlagText text={psiphonStatus.active_remark} />
               ) : (
                 t("dock.connected")
               )
@@ -140,7 +157,7 @@ export function StatusDock({ bootstrap, coreStatus, aetherStatus, health }: Stat
                 ? `Aether (${aetherStatus.protocol || "masque"}) · ${aetherStatus.endpoint}${aetherStatus.inner_endpoint ? ` → ${aetherStatus.inner_endpoint}` : ""}`
                 : `Aether companion SOCKS5 on 127.0.0.1:${aetherStatus.listen_port}`
             }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/12 px-2.5 py-1 font-medium text-violet-400 ring-1 ring-violet-500/25"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/15 px-2.5 py-1 font-medium text-violet-700 ring-1 ring-violet-500/30 dark:bg-violet-500/12 dark:text-violet-300 dark:ring-violet-500/25"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span className="tabular-nums">
@@ -153,6 +170,77 @@ export function StatusDock({ bootstrap, coreStatus, aetherStatus, health }: Stat
             )}
             {aetherStatus.exit_country && (
               <CountryFlag code={aetherStatus.exit_country} />
+            )}
+          </span>
+        )}
+
+        {psiphonStatus?.running && (
+          <span
+            title={`Psiphon (${psiphonStatus.mode || "bridge"})${psiphonStatus.egress_region ? ` · ${psiphonStatus.egress_region}` : ""}${psiphonStatus.connected_server ? ` · ${psiphonStatus.connected_server}` : ""}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1 font-medium text-sky-700 ring-1 ring-sky-500/30 dark:bg-sky-500/12 dark:text-sky-300 dark:ring-sky-500/25"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="tabular-nums">
+              Psiphon :{psiphonStatus.listen_port || 1821}
+            </span>
+            {psiphonStatus.egress_region && (
+              <CountryFlag code={psiphonStatus.egress_region} />
+            )}
+            {psiphonStatus.stage && (
+              <span className="rounded bg-sky-500/20 px-1 text-[10px] font-bold uppercase">
+                {psiphonStatus.stage}
+              </span>
+            )}
+          </span>
+        )}
+
+        {dnstunnelStatus?.running && (
+          <span
+            title={`DNS Tunnel (${dnstunnelStatus.active_engine || "dnstunnel"}) on 127.0.0.1:${dnstunnelStatus.listen_port || 1839}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1 font-medium text-sky-700 ring-1 ring-sky-500/30 dark:bg-sky-500/12 dark:text-sky-300 dark:ring-sky-500/25"
+          >
+            <Radio className="h-3.5 w-3.5" />
+            <span className="tabular-nums">
+              {dnstunnelStatus.active_mode === "cottenmax"
+                ? "CottenMax"
+                : dnstunnelStatus.active_engine === "cottendns"
+                  ? "CottenDNS"
+                  : dnstunnelStatus.active_engine === "masterdns"
+                    ? "MasterDNS"
+                    : dnstunnelStatus.active_engine === "stormdns"
+                      ? "StormDNS"
+                      : dnstunnelStatus.active_engine === "soar"
+                        ? "Soar"
+                        : "DNS"}{" "}
+              :{dnstunnelStatus.listen_port || 1839}
+            </span>
+            <span className="rounded bg-sky-500/20 px-1 text-[10px] font-bold tabular-nums">
+              {dnstunnelStatus.readiness_pct}%
+            </span>
+            {dnstunnelStatus.total_paths > 0 && (
+              <span className="rounded bg-sky-500/20 px-1 text-[10px] font-semibold tabular-nums">
+                {dnstunnelStatus.healthy_paths}/{dnstunnelStatus.total_paths}
+              </span>
+            )}
+          </span>
+        )}
+
+        {hysteriaStatus?.running && (
+          <span
+            title={`Hysteria 2 (${hysteriaStatus.mode || "bridge"}) · ${hysteriaStatus.server || ""}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1 font-medium text-amber-800 ring-1 ring-amber-500/35 dark:bg-amber-500/12 dark:text-amber-300 dark:ring-amber-500/25"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="tabular-nums">
+              Hysteria :{hysteriaStatus.listen_port || 1829}
+            </span>
+            <span className="rounded bg-amber-500/20 px-1 text-[10px] font-bold uppercase">
+              {hysteriaStatus.mode === "standalone" ? t("dock.hyStandalone") : t("dock.hyBridge")}
+            </span>
+            {hysteriaStatus.stage && (
+              <span className="rounded bg-amber-500/15 px-1 text-[10px] font-bold uppercase">
+                {hysteriaStatus.stage}
+              </span>
             )}
           </span>
         )}

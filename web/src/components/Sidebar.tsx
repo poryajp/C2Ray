@@ -25,6 +25,7 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   onToggleTheme: () => void;
   onLogout: () => void;
+  hideLogout?: boolean;
   apiOnline: boolean;
   coreRunning: boolean;
   arch?: string;
@@ -63,6 +64,7 @@ export function Sidebar({
   onToggleCollapse,
   onToggleTheme,
   onLogout,
+  hideLogout = false,
   apiOnline,
   coreRunning,
   arch,
@@ -199,17 +201,19 @@ export function Sidebar({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onLogout}
-            title={t("nav.signOut")}
-            className={`flex w-full items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-red-500/35 hover:text-[var(--status-danger)] ${
-              collapsed ? "justify-center px-2" : ""
-            }`}
-          >
-            <LogOut className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>{t("nav.lockConsole")}</span>}
-          </button>
+          {!hideLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              title={t("nav.signOut")}
+              className={`flex w-full items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-red-500/35 hover:text-[var(--status-danger)] ${
+                collapsed ? "justify-center px-2" : ""
+              }`}
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              {!collapsed && <span>{t("nav.lockConsole")}</span>}
+            </button>
+          )}
         </div>
       </motion.aside>
 

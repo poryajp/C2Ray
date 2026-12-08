@@ -17,6 +17,7 @@ import type {
   Profile,
 } from "../lib/types";
 import { CountryFlag } from "./FlagText";
+import { AetherPsiphonSection } from "./PsiphonEditorTabs";
 import { useToast } from "./Toast";
 
 export type AetherEditorTab = "general" | "security" | "finalmask" | "preview";
@@ -36,6 +37,8 @@ interface AetherEditorTabsProps {
   selectedRelay: Profile | null;
   aetherInstalled: boolean;
   aetherScanEvent: AetherScanEvent | null;
+  psiphonInstalled?: boolean;
+  psiphonAvailableRegions?: string[];
   buildPayload: () => Partial<Profile>;
   previewCommand: string;
   previewErr: string;
@@ -371,7 +374,7 @@ export function AetherGeneralSection({
                   type="button"
                   disabled={scanning || !aetherInstalled}
                   onClick={() => void handleRunScan()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500/18 px-3 py-1.5 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/35 hover:bg-violet-500/25 disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500/18 px-3 py-1.5 text-xs font-semibold text-violet-700 ring-1 ring-violet-500/35 hover:bg-violet-500/25 disabled:opacity-45 dark:text-violet-300"
                 >
                   <Radar className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
                   {scanning ? t("aether.scanningEdge") : t("aether.scanBestEndpoint")}
@@ -437,6 +440,8 @@ export function AetherExtraTabPanels({
   onChangeDialerProxyID,
   relayCandidates,
   selectedRelay,
+  psiphonInstalled = false,
+  psiphonAvailableRegions = [],
   previewCommand,
   previewErr,
   loadingPreview,
@@ -451,6 +456,8 @@ export function AetherExtraTabPanels({
   | "onChangeDialerProxyID"
   | "relayCandidates"
   | "selectedRelay"
+  | "psiphonInstalled"
+  | "psiphonAvailableRegions"
   | "previewCommand"
   | "previewErr"
   | "loadingPreview"
@@ -821,11 +828,11 @@ export function AetherExtraTabPanels({
           <div className="rounded-2xl border border-violet-500/25 bg-violet-500/8 p-3.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                <Link2 className="h-3.5 w-3.5 text-violet-400" />
+                <Link2 className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
                 <span>{t("aether.chainOverXray")}</span>
               </div>
               {selectedRelay && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/18 px-2 py-0.5 text-[10px] font-bold text-violet-300">
+                <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/18 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
                   <span>Xray {selectedRelay.remark}</span>
                   <ArrowRight className="h-3 w-3" />
                   <span>Aether WARP</span>
@@ -843,11 +850,56 @@ export function AetherExtraTabPanels({
               <option value="">{t("aether.directNoXrayRelay")}</option>
               {nonAetherRelays.map((r) => (
                 <option key={r.id} value={String(r.id)}>
-                  [{r.protocol.toUpperCase()}] {r.remark} ({r.address}:{r.port})
+                  [{r.protocol.toUpperCase()}] {r.remark}
+                  {r.address ? ` (${r.address}:${r.port})` : ""}
                 </option>
               ))}
             </select>
+            {selectedRelay &&
+              selectedRelay.protocol.toLowerCase() === "psiphon" &&
+              (proto === "wg" ||
+                proto === "gool" ||
+                ((proto === "masque" || proto === "mim" || proto === "wg-over-masque") &&
+                  (cfg.transport || "h3") !== "h2")) && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 p-2 text-[11px] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                  <span>{t("psi.udpChainWarning")}</span>
+                  {(proto === "masque" || proto === "mim" || proto === "wg-over-masque") && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeCfg((prev) => ({ ...prev, transport: "h2" }))
+                      }
+                      className="rounded-lg bg-amber-500/25 px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-500/35 dark:bg-amber-500/20 dark:text-amber-200 dark:hover:bg-amber-500/30"
+                    >
+                      {t("psi.switchToH2")}
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
+
+          {/* Integrated Psiphon (off / chain / reverse / only) */}
+          <AetherPsiphonSection
+            idPrefix={idPrefix}
+            psiphonMode={cfg.psiphon_mode || "off"}
+            onChangePsiphonMode={(next) =>
+              onChangeCfg((prev) => ({ ...prev, psiphon_mode: next }))
+            }
+            cfg={cfg.psiphon || {}}
+            onChangeCfg={(updater) =>
+              onChangeCfg((prev) => ({
+                ...prev,
+                psiphon: updater(prev.psiphon || {}),
+              }))
+            }
+            aetherProtocol={proto}
+            aetherTransport={cfg.transport || "h3"}
+            onSwitchToH2={() =>
+              onChangeCfg((prev) => ({ ...prev, transport: "h2" }))
+            }
+            psiphonInstalled={psiphonInstalled}
+            availableRegions={psiphonAvailableRegions}
+          />
 
           {/* Cloudflare Zero Trust */}
           <fieldset className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 p-3.5">
@@ -1011,7 +1063,7 @@ export function AetherExtraTabPanels({
         <div className="space-y-3 pt-1">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-              <Terminal className="h-4 w-4 text-violet-400" />
+              <Terminal className="h-4 w-4 text-violet-600 dark:text-violet-400" />
               {t("aether.generatedCli")}
             </span>
             <div className="flex items-center gap-1.5">

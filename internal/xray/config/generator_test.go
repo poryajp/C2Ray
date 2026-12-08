@@ -908,3 +908,379 @@ func TestMainAndTestConfigTUNBypass(t *testing.T) {
 		t.Fatalf("expected fallback dialerProxy=tun-bypass, got %v", fbDialer)
 	}
 }
+
+func TestGenerateDNSTunnelBridgeAndChaining(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.Core.DNSTunnelListenPort = 1839
+	settings.Mux.Enabled = true
+
+	dnsProf := model.Profile{
+		ID:       701,
+		Remark:   "CottenMax Bridge",
+		Protocol: "dnstunnel",
+		Address:  "t.example.com",
+		Port:     53,
+		Settings: model.ProfileSettings{
+			DNSTunnel: &model.DNSTunnelProfileConfig{
+				Engine:        "cottendns",
+				Domains:       []string{"t.example.com"},
+				EncryptionKey: "secret",
+			},
+		},
+	}
+	exitVless := model.Profile{
+		ID:       702,
+		Remark:   "VLESS over DNS Tunnel",
+		Protocol: "vless",
+		Address:  "exit.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			UUID:          "11111111-1111-1111-1111-111111111111",
+			Network:       "tcp",
+			TLS:           "tls",
+			DialerProxyID: &dnsProf.ID,
+		},
+	}
+
+	opts := GenerateOptions{
+		APIPort:   10085,
+		AssetsDir: t.TempDir(),
+		AllProfiles: map[int64]model.Profile{
+			701: dnsProf,
+			702: exitVless,
+		},
+	}
+
+	if found := FindActiveDNSTunnelProfile(exitVless, opts); found == nil || found.ID != 701 {
+		t.Fatalf("expected FindActiveDNSTunnelProfile to locate 701, got %+v", found)
+	}
+
+	raw, err := GenerateMainConfig(exitVless, settings, nil, opts)
+	if err != nil {
+		t.Fatalf("GenerateMainConfig: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	outbounds := doc["outbounds"].([]any)
+	foundDialer := false
+	for _, ob := range outbounds {
+		m := ob.(map[string]any)
+		if m["tag"] == "dialer-701" {
+			foundDialer = true
+			if m["protocol"] != "socks" {
+				t.Fatalf("expected socks protocol for dnstunnel dialer, got %v", m["protocol"])
+			}
+			if _, hasTS := m["targetStrategy"]; hasTS {
+				t.Fatalf("dnstunnel outbound must NOT set targetStrategy")
+			}
+			srv := m["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+			if srv["address"] != "127.0.0.1" || int(srv["port"].(float64)) != 1839 {
+				t.Fatalf("unexpected dnstunnel socks target: %+v", srv)
+			}
+		}
+	}
+	if !foundDialer {
+		t.Fatalf("expected dialer-701 outbound in chained config")
+	}
+}
+
+func TestPsiphonOutboundsAndChaining(t *testing.T) {
+	settings := model.DefaultSettings()
+
+	// 1. Standalone Psiphon outbound -> socks 127.0.0.1:1821 with ForceIPv4v6
+	psiProf := model.Profile{
+		ID:       801,
+		Remark:   "Psiphon DE",
+		Protocol: "psiphon",
+		Settings: model.ProfileSettings{
+			Psiphon: &model.PsiphonProfileConfig{Region: "DE"},
+		},
+	}
+	raw, err := GenerateMainConfig(psiProf, settings, nil, GenerateOptions{
+		AllProfiles: map[int64]model.Profile{801: psiProf},
+	})
+	if err != nil {
+		t.Fatalf("standalone psiphon GenerateMainConfig failed: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	proxyOb := doc["outbounds"].([]any)[0].(map[string]any)
+	if proxyOb["protocol"] != "socks" {
+		t.Fatalf("unexpected psiphon primary outbound: %+v", proxyOb)
+	}
+	if _, hasTS := proxyOb["targetStrategy"]; hasTS {
+		t.Fatalf("psiphon outbound must not set targetStrategy so domains resolve remotely")
+	}
+	srv := proxyOb["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	if int(srv["port"].(float64)) != 1821 {
+		t.Fatalf("expected port 1821, got %v", srv["port"])
+	}
+
+	// 2. Psiphon chained OVER WireGuard (WARP) -> psiphon-upstream-in (1824) + psiphon-upstream-out (wireguard)
+	wgID := int64(802)
+	wgProf := model.Profile{
+		ID:       wgID,
+		Remark:   "WARP WG",
+		Protocol: "wireguard",
+		Address:  "162.159.192.1",
+		Port:     2408,
+		Settings: model.ProfileSettings{
+			WGSecretKey: "priv",
+			WGPublicKey: "pub",
+		},
+	}
+	psiOverWG := psiProf
+	psiOverWG.Settings.DialerProxyID = &wgID
+	rawOverWG, err := GenerateMainConfig(psiOverWG, settings, nil, GenerateOptions{
+		AllProfiles: map[int64]model.Profile{801: psiOverWG, 802: wgProf},
+	})
+	if err != nil {
+		t.Fatalf("psiphon over wg failed: %v", err)
+	}
+	var docWG map[string]any
+	if err := json.Unmarshal(rawOverWG, &docWG); err != nil {
+		t.Fatal(err)
+	}
+	foundIn, foundOut := false, false
+	for _, ib := range docWG["inbounds"].([]any) {
+		m := ib.(map[string]any)
+		if m["tag"] == "psiphon-upstream-in" && int(m["port"].(float64)) == 1824 {
+			foundIn = true
+		}
+	}
+	for _, ob := range docWG["outbounds"].([]any) {
+		m := ob.(map[string]any)
+		if m["tag"] == "psiphon-upstream-out" && m["protocol"] == "wireguard" {
+			foundOut = true
+		}
+	}
+	if !foundIn || !foundOut {
+		t.Fatalf("expected psiphon-upstream-in (1824) and psiphon-upstream-out (wireguard), got in=%v out=%v", foundIn, foundOut)
+	}
+
+	// 3. VLESS chained OVER Psiphon -> dialer-801 without targetStrategy
+	psiID := int64(801)
+	vlessOverPsi := model.Profile{
+		ID:       803,
+		Remark:   "VLESS over Psiphon",
+		Protocol: "vless",
+		Address:  "example.com",
+		Port:     443,
+		Network:  "tcp",
+		Settings: model.ProfileSettings{
+			UUID:          "11111111-1111-1111-1111-111111111111",
+			DialerProxyID: &psiID,
+		},
+	}
+	rawV, err := GenerateMainConfig(vlessOverPsi, settings, nil, GenerateOptions{
+		AllProfiles: map[int64]model.Profile{801: psiProf, 803: vlessOverPsi},
+	})
+	if err != nil {
+		t.Fatalf("vless over psiphon failed: %v", err)
+	}
+	var docV map[string]any
+	if err := json.Unmarshal(rawV, &docV); err != nil {
+		t.Fatal(err)
+	}
+	foundDialer := false
+	for _, ob := range docV["outbounds"].([]any) {
+		m := ob.(map[string]any)
+		if m["tag"] == "dialer-801" {
+			foundDialer = true
+			if _, hasTS := m["targetStrategy"]; hasTS {
+				t.Fatalf("dialer-801 must not set targetStrategy")
+			}
+		}
+	}
+	if !foundDialer {
+		t.Fatalf("expected dialer-801 outbound")
+	}
+
+	// 4. Aether with psiphon_mode="chain" -> outbound targets 1820 (aetherPort+1)
+	aetherChain := model.Profile{
+		ID:       804,
+		Remark:   "Aether Chain",
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether: &model.AetherProfileConfig{Protocol: "masque", PsiphonMode: "chain"},
+		},
+	}
+	rawAC, err := GenerateMainConfig(aetherChain, settings, nil, GenerateOptions{
+		AllProfiles: map[int64]model.Profile{804: aetherChain},
+	})
+	if err != nil {
+		t.Fatalf("aether chain failed: %v", err)
+	}
+	var docAC map[string]any
+	_ = json.Unmarshal(rawAC, &docAC)
+	acSrv := docAC["outbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	if int(acSrv["port"].(float64)) != 1820 {
+		t.Fatalf("expected aether+psiphon chain port 1820, got %v", acSrv["port"])
+	}
+
+	// 5. UDP-only targets over Psiphon must be rejected, while Aether MASQUE-H2 over Psiphon is allowed
+	for _, udpProf := range []model.Profile{
+		{ID: 805, Remark: "WG over Psi", Protocol: "wireguard", Address: "1.1.1.1", Port: 51820, Settings: model.ProfileSettings{WGSecretKey: "a", WGPublicKey: "b", DialerProxyID: &psiID}},
+		{ID: 806, Remark: "Hy2 over Psi", Protocol: "hysteria2", Address: "1.1.1.1", Port: 443, Settings: model.ProfileSettings{Password: "pw", DialerProxyID: &psiID}},
+		{ID: 807, Remark: "Aether H3 over Psi", Protocol: "aether", Settings: model.ProfileSettings{Aether: &model.AetherProfileConfig{Protocol: "masque", Transport: "h3"}, DialerProxyID: &psiID}},
+	} {
+		if _, err := GenerateMainConfig(udpProf, settings, nil, GenerateOptions{
+			AllProfiles: map[int64]model.Profile{801: psiProf, udpProf.ID: udpProf},
+		}); err == nil {
+			t.Fatalf("expected UDP-only profile %q over Psiphon to be rejected", udpProf.Remark)
+		}
+	}
+	aetherH2OverPsi := model.Profile{
+		ID:       808,
+		Remark:   "Aether H2 over Psi",
+		Protocol: "aether",
+		Settings: model.ProfileSettings{
+			Aether:        &model.AetherProfileConfig{Protocol: "masque", Transport: "h2"},
+			DialerProxyID: &psiID,
+		},
+	}
+	if _, err := GenerateMainConfig(aetherH2OverPsi, settings, nil, GenerateOptions{
+		AllProfiles: map[int64]model.Profile{801: psiProf, 808: aetherH2OverPsi},
+	}); err != nil {
+		t.Fatalf("expected Aether MASQUE-H2 over Psiphon to succeed, got: %v", err)
+	}
+}
+
+func TestGenerateMainConfigFirefoxVPNAndChains(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.Mux.Enabled = true
+
+	ffID := int64(901)
+	ffProf := model.Profile{
+		ID:       ffID,
+		Remark:   "Firefox VPN DE",
+		Protocol: "firefoxvpn",
+		Settings: model.ProfileSettings{
+			FirefoxVPN: &model.FirefoxVPNProfileConfig{
+				SelectionMode: "country",
+				Country:       "de",
+			},
+		},
+	}
+
+	// 1. Pure Firefox VPN profile -> socks outbound to 127.0.0.1:1849, mux skipped
+	raw, warnings, err := GenerateMainConfigWithWarnings(ffProf, settings, nil, GenerateOptions{
+		FirefoxVPNPort: 1849,
+		AllProfiles:    map[int64]model.Profile{901: ffProf},
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfig FirefoxVPN failed: %v", err)
+	}
+	if len(warnings) == 0 {
+		t.Fatalf("expected Mux skipped warning for Firefox VPN profile")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	proxyOut := doc["outbounds"].([]any)[0].(map[string]any)
+	if proxyOut["protocol"] != "socks" {
+		t.Fatalf("expected socks outbound, got %v", proxyOut["protocol"])
+	}
+	if _, hasMux := proxyOut["mux"]; hasMux {
+		t.Fatalf("mux must be skipped on companion Firefox VPN outbound")
+	}
+	srv := proxyOut["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	if srv["address"] != "127.0.0.1" || int(srv["port"].(float64)) != 1849 {
+		t.Fatalf("expected 127.0.0.1:1849, got %+v", srv)
+	}
+
+	// 2. Xray VLESS -> Firefox VPN chain -> dialer-901 socks hop
+	vlessOverFF := model.Profile{
+		ID:       902,
+		Remark:   "VLESS over FF",
+		Protocol: "vless",
+		Address:  "vpn.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{
+			UUID:          "11111111-1111-1111-1111-111111111111",
+			Network:       "tcp",
+			DialerProxyID: &ffID,
+		},
+	}
+	rawV, err := GenerateMainConfig(vlessOverFF, settings, nil, GenerateOptions{
+		FirefoxVPNPort: 1849,
+		AllProfiles:    map[int64]model.Profile{901: ffProf, 902: vlessOverFF},
+	})
+	if err != nil {
+		t.Fatalf("VLESS over FirefoxVPN failed: %v", err)
+	}
+	var docV map[string]any
+	_ = json.Unmarshal(rawV, &docV)
+	foundDialer := false
+	for _, ob := range docV["outbounds"].([]any) {
+		m := ob.(map[string]any)
+		if m["tag"] == "dialer-901" {
+			foundDialer = true
+			if _, hasTS := m["targetStrategy"]; hasTS {
+				t.Fatalf("dialer-901 must not set targetStrategy")
+			}
+			dsrv := m["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+			if dsrv["address"] != "127.0.0.1" || int(dsrv["port"].(float64)) != 1849 {
+				t.Fatalf("expected dialer-901 -> 127.0.0.1:1849, got %+v", dsrv)
+			}
+		}
+	}
+	if !foundDialer {
+		t.Fatalf("expected dialer-901 outbound in chained Xray config")
+	}
+
+	// 3. Firefox VPN -> Xray upstream chain -> firefoxvpn-upstream-in + routing rule
+	xrayUpID := int64(903)
+	xrayUp := model.Profile{
+		ID:       xrayUpID,
+		Remark:   "Xray Upstream",
+		Protocol: "vless",
+		Address:  "up.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{UUID: "22222222-2222-2222-2222-222222222222"},
+	}
+	ffOverXray := model.Profile{
+		ID:       904,
+		Remark:   "FF over Xray",
+		Protocol: "firefoxvpn",
+		Settings: model.ProfileSettings{
+			FirefoxVPN:    &model.FirefoxVPNProfileConfig{SelectionMode: "fastest"},
+			DialerProxyID: &xrayUpID,
+		},
+	}
+	rawR, err := GenerateMainConfig(ffOverXray, settings, nil, GenerateOptions{
+		FirefoxVPNPort:         1849,
+		FirefoxVPNUpstreamPort: 1852,
+		AllProfiles:            map[int64]model.Profile{903: xrayUp, 904: ffOverXray},
+	})
+	if err != nil {
+		t.Fatalf("FirefoxVPN over Xray failed: %v", err)
+	}
+	var docR map[string]any
+	_ = json.Unmarshal(rawR, &docR)
+	foundIn := false
+	for _, inb := range docR["inbounds"].([]any) {
+		m := inb.(map[string]any)
+		if m["tag"] == "firefoxvpn-upstream-in" && int(m["port"].(float64)) == 1852 {
+			foundIn = true
+		}
+	}
+	if !foundIn {
+		t.Fatalf("expected firefoxvpn-upstream-in inbound on port 1852")
+	}
+	foundRule := false
+	for _, rule := range docR["routing"].(map[string]any)["rules"].([]any) {
+		m := rule.(map[string]any)
+		if inTags, ok := m["inboundTag"].([]any); ok && len(inTags) == 1 && inTags[0] == "firefoxvpn-upstream-in" && m["outboundTag"] == "firefoxvpn-upstream-out" {
+			foundRule = true
+		}
+	}
+	if !foundRule {
+		t.Fatalf("expected routing rule firefoxvpn-upstream-in -> firefoxvpn-upstream-out")
+	}
+}

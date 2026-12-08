@@ -29,12 +29,17 @@ const (
 
 // RunOptions controls runtime flags injected when launching an Aether process.
 type RunOptions struct {
-	ListenPort  int
-	ConfigPath  string
-	UpstreamURL string
-	SOMark      int
-	LogLevel    string
-	ScanOnly    bool
+	ListenPort               int
+	ConfigPath               string
+	UpstreamURL              string
+	SOMark                   int
+	LogLevel                 string
+	ScanOnly                 bool
+	PsiphonBinPath           string
+	PsiphonBindPort          int
+	PsiphonStateDir          string
+	PsiphonConfigPath        string
+	PsiphonServerEntriesPath string
 }
 
 // NormalizeConfig returns a non-nil copy of p.Settings.Aether with defaults populated.
@@ -85,6 +90,12 @@ func NormalizeConfig(p model.Profile) model.AetherProfileConfig {
 	case "chrome", "chrome-120", "firefox", "semi-python", "go":
 	default:
 		ac.Fingerprint = "chrome"
+	}
+	ac.PsiphonMode = strings.ToLower(strings.TrimSpace(ac.PsiphonMode))
+	switch ac.PsiphonMode {
+	case "chain", "reverse", "only":
+	default:
+		ac.PsiphonMode = ""
 	}
 	return ac
 }
@@ -190,11 +201,18 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 		if len(tokens) > 0 && (strings.EqualFold(tokens[0], "aether") || strings.EqualFold(tokens[0], "aether.exe")) {
 			tokens = tokens[1:]
 		}
+		hasCustomPsiphon := false
 		for _, tok := range tokens {
 			low := strings.ToLower(tok)
-			if strings.HasPrefix(low, "--tor") || strings.HasPrefix(low, "--psiphon") {
-				return nil, fmt.Errorf("flag %q is disabled (Tor and Psiphon integrations are not enabled in c2ray)", tok)
+			if strings.HasPrefix(low, "--tor") {
+				return nil, fmt.Errorf("flag %q is disabled (Tor integration is not enabled in c2ray)", tok)
 			}
+			if strings.HasPrefix(low, "--psiphon") {
+				hasCustomPsiphon = true
+			}
+		}
+		if hasCustomPsiphon && opts.PsiphonBinPath != "" && !hasFlag(tokens, "--psiphon-bin") {
+			tokens = append(tokens, "--psiphon-bin", opts.PsiphonBinPath)
 		}
 		if !hasFlag(tokens, "--bind") {
 			tokens = append([]string{"--bind", fmt.Sprintf("127.0.0.1:%d", listenPort)}, tokens...)
@@ -211,6 +229,28 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 			tokens = append(tokens, "--log-level", logLevel)
 		}
 		return tokens, nil
+	}
+
+	if ac.PsiphonMode == "only" && !opts.ScanOnly {
+		args := []string{
+			"--bind", fmt.Sprintf("127.0.0.1:%d", listenPort),
+			"--psiphon-only",
+		}
+		args = appendPsiphonFlags(args, ac, opts)
+		if opts.UpstreamURL != "" {
+			args = append(args, "--upstream", opts.UpstreamURL)
+		} else if opts.SOMark > 0 && runtime.GOOS == "linux" {
+			args = append(args, "--mark", strconv.Itoa(opts.SOMark))
+		}
+		args = append(args, "--log-level", logLevel)
+		return args, nil
+	}
+
+	if ac.PsiphonMode == "reverse" && !opts.ScanOnly {
+		if ac.Protocol == "wg" || ac.Protocol == "gool" {
+			return nil, errors.New("--psiphon-reverse requires MASQUE over HTTP/2 (WireGuard and classic gool need UDP); use chain mode or switch protocol to MASQUE")
+		}
+		ac.Transport = "h2"
 	}
 
 	args := []string{
@@ -414,8 +454,56 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 		args = append(args, "--mark", strconv.Itoa(opts.SOMark))
 	}
 
+	if !opts.ScanOnly && (ac.PsiphonMode == "chain" || ac.PsiphonMode == "reverse") {
+		if ac.PsiphonMode == "chain" {
+			psiBind := opts.PsiphonBindPort
+			if psiBind <= 0 {
+				psiBind = listenPort + 1
+			}
+			args = append(args, "--psiphon", "--psiphon-bind", fmt.Sprintf("127.0.0.1:%d", psiBind))
+		} else {
+			args = append(args, "--psiphon-reverse")
+		}
+		args = appendPsiphonFlags(args, ac, opts)
+	}
+
 	args = append(args, "--log-level", logLevel)
 	return args, nil
+}
+
+func appendPsiphonFlags(args []string, ac model.AetherProfileConfig, opts RunOptions) []string {
+	if opts.PsiphonBinPath != "" {
+		args = append(args, "--psiphon-bin", opts.PsiphonBinPath)
+	}
+	if opts.PsiphonStateDir != "" {
+		args = append(args, "--psiphon-dir", opts.PsiphonStateDir)
+	}
+	if ac.Psiphon == nil {
+		return args
+	}
+	pc := ac.Psiphon
+	if region := strings.ToUpper(strings.TrimSpace(pc.Region)); len(region) == 2 {
+		args = append(args, "--psiphon-region", region)
+	}
+	if mode := strings.ToLower(strings.TrimSpace(pc.Mode)); mode == "cdn" || mode == "direct" {
+		args = append(args, "--psiphon-mode", mode)
+	}
+	if ips := strings.TrimSpace(pc.CDNIPs); ips != "" {
+		args = append(args, "--psiphon-cdn-ips", ips)
+	}
+	if sni := strings.TrimSpace(pc.CDNSNI); sni != "" {
+		args = append(args, "--psiphon-cdn-sni", sni)
+	}
+	if len(pc.CDNSets) > 0 {
+		args = append(args, "--psiphon-cdn-sets", strings.Join(pc.CDNSets, ","))
+	}
+	if opts.PsiphonConfigPath != "" {
+		args = append(args, "--psiphon-config", opts.PsiphonConfigPath)
+	}
+	if opts.PsiphonServerEntriesPath != "" {
+		args = append(args, "--psiphon-server-entries", opts.PsiphonServerEntriesPath)
+	}
+	return args
 }
 
 // FormatCommand renders a human-readable shell command preview for an Aether argument list.

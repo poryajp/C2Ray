@@ -87,8 +87,8 @@ func (s *Server) handleTestsStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleTestsExitIP(w http.ResponseWriter, r *http.Request) {
-	if !s.proc.Status().Running {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Xray core is not running"})
+	if !s.isProxyRunning() {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "No proxy core is running"})
 		return
 	}
 	res, err := tester.CheckActiveExitIP(r.Context(), s.currentSocksPort(r.Context()))

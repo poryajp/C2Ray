@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"c2ray/internal/aether"
 	"c2ray/internal/model"
@@ -44,6 +45,32 @@ func (s *Server) handleProfilesList(w http.ResponseWriter, r *http.Request) {
 type importProfilesRequest struct {
 	Text           string `json:"text"`
 	SubscriptionID *int64 `json:"subscription_id"`
+	HysteriaCore   string `json:"hysteria_core,omitempty"`
+}
+
+func applyDefaultHysteriaCore(profiles []model.Profile, explicitCore, defaultCore string) {
+	chosen := strings.ToLower(strings.TrimSpace(explicitCore))
+	if chosen != "hysteria" && chosen != "xray" {
+		chosen = strings.ToLower(strings.TrimSpace(defaultCore))
+	}
+	if chosen != "hysteria" && chosen != "xray" {
+		return
+	}
+	for i := range profiles {
+		if !model.IsHysteriaProtocol(profiles[i].Protocol) {
+			continue
+		}
+		if profiles[i].Settings.Hysteria != nil {
+			ov := strings.ToLower(strings.TrimSpace(profiles[i].Settings.Hysteria.ServerOverride))
+			if strings.HasPrefix(ov, "realm://") || strings.HasPrefix(ov, "realm+http://") {
+				profiles[i].Settings.HyCore = "hysteria"
+				continue
+			}
+		}
+		if profiles[i].Settings.HyCore == "" {
+			profiles[i].Settings.HyCore = chosen
+		}
+	}
 }
 
 func (s *Server) handleProfilesImport(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +88,12 @@ func (s *Server) handleProfilesImport(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+
+	defaultCore := ""
+	if appSettings, err := s.settings.GetAll(r.Context()); err == nil {
+		defaultCore = appSettings.Core.HysteriaDefaultCore
+	}
+	applyDefaultHysteriaCore(parsed, body.HysteriaCore, defaultCore)
 
 	for i := range parsed {
 		parsed[i].SubscriptionID = body.SubscriptionID
@@ -87,10 +120,27 @@ func (s *Server) handleProfileCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
+	if model.IsDNSTunnelProfile(body) && body.Settings.DNSTunnel != nil {
+		if body.Address == "" && len(body.Settings.DNSTunnel.Domains) > 0 {
+			body.Address = body.Settings.DNSTunnel.Domains[0]
+		}
+		if body.Port == 0 {
+			body.Port = 53
+		}
+		if body.Network == "" {
+			body.Network = "udp"
+		}
+	}
 	if body.Remark == "" {
 		if body.Protocol == "aether" {
 			ac := aether.NormalizeConfig(body)
 			body.Remark = "Aether (" + ac.Protocol + ")"
+		} else if model.IsDNSTunnelProfile(body) {
+			if body.Address != "" {
+				body.Remark = model.DNSTunnelEngineLabel(body) + " (" + body.Address + ")"
+			} else {
+				body.Remark = model.DNSTunnelEngineLabel(body)
+			}
 		} else {
 			body.Remark = body.Address
 		}
@@ -126,7 +176,7 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if updated.IsActive && s.proc.Status().Running {
+	if updated.IsActive && s.isProxyRunning() {
 		_ = s.startActiveProfile(r.Context())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profile": updated})
@@ -148,11 +198,17 @@ func (s *Server) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	if existing.IsActive && (s.proc.Status().Running || s.aether.Status().Running) {
+	if existing.IsActive && (s.proc.Status().Running || s.aether.Status().Running || s.psiphon.Status().Running || s.hysteria.Status().Running || s.dnstunnel.Status().Running) {
 		_ = s.proc.Stop()
 		_ = s.aether.Stop()
+		_ = s.psiphon.Stop()
+		_ = s.hysteria.Stop()
+		_ = s.dnstunnel.Stop()
 		s.hub.Broadcast("core_status", s.proc.Status())
 		s.hub.Broadcast("aether_status", s.aether.Status())
+		s.hub.Broadcast("psiphon_status", s.psiphon.Status())
+		s.hub.Broadcast("hysteria_status", s.hysteria.Status())
+		s.hub.Broadcast("dnstunnel_status", s.dnstunnel.Status())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -193,20 +249,29 @@ func (s *Server) handleProfileActivate(w http.ResponseWriter, r *http.Request) {
 
 	var startWarning string
 	status := s.proc.Status()
-	if status.Installed {
+	canStartStandaloneHy := model.IsNativeHysteriaProfile(p) && s.hysteria.Status().Installed
+	canStartStandalonePsiphon := model.IsPsiphonProtocol(p.Protocol) && s.psiphon.Status().Installed
+	if status.Installed || canStartStandaloneHy || canStartStandalonePsiphon {
 		if err := s.startActiveProfile(r.Context()); err != nil {
 			startWarning = err.Error()
 		}
 		status = s.proc.Status()
+	} else if model.IsNativeHysteriaProfile(p) {
+		startWarning = "Active server saved, but Hysteria 2 binary is not installed yet (install in Core tab)."
+	} else if model.IsPsiphonProtocol(p.Protocol) {
+		startWarning = "Active server saved, but Psiphon binary is not installed yet (install/update Aether in Core tab)."
 	} else {
 		startWarning = "Active server saved, but Xray binary is not installed yet (install in Core tab)."
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profile": p,
-		"core":    status,
-		"aether":  s.aether.Status(),
-		"warning": startWarning,
+		"profile":   p,
+		"core":      status,
+		"aether":    s.aether.Status(),
+		"psiphon":   s.psiphon.Status(),
+		"hysteria":  s.hysteria.Status(),
+		"dnstunnel": s.dnstunnel.Status(),
+		"warning":   startWarning,
 	})
 }
 

@@ -1,8 +1,249 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
-// AetherProfileConfig stores all non-Tor/non-Psiphon options for the CluvexStudio/Aether WARP/MASQUE core.
+// HysteriaRealmConfig configures Realm P2P NAT traversal in Hysteria 2.
+type HysteriaRealmConfig struct {
+	STUNServers         []string `json:"stun_servers,omitempty"`
+	STUNTimeout         string   `json:"stun_timeout,omitempty"`
+	PunchTimeout        string   `json:"punch_timeout,omitempty"`
+	Insecure            bool     `json:"insecure,omitempty"`
+	IPMode              string   `json:"ip_mode,omitempty"` // "", dual, v4, v6
+	PortMappingEnabled  bool     `json:"port_mapping_enabled,omitempty"`
+	PortMappingTimeout  string   `json:"port_mapping_timeout,omitempty"`
+	PortMappingLifetime string   `json:"port_mapping_lifetime,omitempty"`
+}
+
+// HysteriaMimicConfig configures Linux eBPF/XDP UDP-as-TCP mimicry in Hysteria 2.
+type HysteriaMimicConfig struct {
+	Enabled   bool     `json:"enabled,omitempty"`
+	Interface string   `json:"interface,omitempty"`
+	XDPMode   string   `json:"xdp_mode,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	ExtraArgs []string `json:"extra_args,omitempty"`
+}
+
+// HysteriaForwardEntry defines a single TCP or UDP port forwarding rule in Hysteria 2 standalone mode.
+type HysteriaForwardEntry struct {
+	Listen  string `json:"listen,omitempty"`
+	Remote  string `json:"remote,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+}
+
+// HysteriaTUNConfig configures Hysteria 2 built-in TUN interface in standalone mode.
+type HysteriaTUNConfig struct {
+	Enabled          bool     `json:"enabled,omitempty"`
+	Name             string   `json:"name,omitempty"`
+	MTU              uint32   `json:"mtu,omitempty"`
+	Timeout          string   `json:"timeout,omitempty"`
+	IPv4             string   `json:"ipv4,omitempty"`
+	IPv6             string   `json:"ipv6,omitempty"`
+	RouteIPv4        []string `json:"route_ipv4,omitempty"`
+	RouteIPv6        []string `json:"route_ipv6,omitempty"`
+	RouteIPv4Exclude []string `json:"route_ipv4_exclude,omitempty"`
+	RouteIPv6Exclude []string `json:"route_ipv6_exclude,omitempty"`
+}
+
+// HysteriaProfileConfig stores all Hysteria v2.14.0 native client configuration fields.
+type HysteriaProfileConfig struct {
+	RunMode                 string                 `json:"run_mode,omitempty"` // "", bridge, standalone
+	ServerOverride          string                 `json:"server_override,omitempty"`
+	FastOpen                bool                   `json:"fast_open,omitempty"`
+	Lazy                    bool                   `json:"lazy,omitempty"`
+	MinHopInterval          string                 `json:"min_hop_interval,omitempty"`
+	MaxHopInterval          string                 `json:"max_hop_interval,omitempty"`
+	GeckoMinPacketSize      int                    `json:"gecko_min_packet_size,omitempty"`
+	GeckoMaxPacketSize      int                    `json:"gecko_max_packet_size,omitempty"`
+	CAPath                  string                 `json:"ca_path,omitempty"`
+	CAPEM                   string                 `json:"ca_pem,omitempty"`
+	ClientCertPath          string                 `json:"client_cert_path,omitempty"`
+	ClientCertPEM           string                 `json:"client_cert_pem,omitempty"`
+	ClientKeyPath           string                 `json:"client_key_path,omitempty"`
+	ClientKeyPEM            string                 `json:"client_key_pem,omitempty"`
+	InitStreamReceiveWindow uint64                 `json:"init_stream_receive_window,omitempty"`
+	MaxStreamReceiveWindow  uint64                 `json:"max_stream_receive_window,omitempty"`
+	InitConnReceiveWindow   uint64                 `json:"init_conn_receive_window,omitempty"`
+	MaxConnReceiveWindow    uint64                 `json:"max_conn_receive_window,omitempty"`
+	MaxIdleTimeoutStr       string                 `json:"max_idle_timeout_str,omitempty"`
+	KeepAlivePeriodStr      string                 `json:"keep_alive_period_str,omitempty"`
+	DisableChromeParrot     bool                   `json:"disable_chrome_parrot,omitempty"`
+	BindInterface           string                 `json:"bind_interface,omitempty"`
+	FirewallMark            uint32                 `json:"firewall_mark,omitempty"`
+	FdControlUnixSocket     string                 `json:"fd_control_unix_socket,omitempty"`
+	BBRProfile              string                 `json:"bbr_profile,omitempty"` // "", standard, conservative, aggressive
+	BandwidthUp             string                 `json:"bandwidth_up,omitempty"`
+	BandwidthDown           string                 `json:"bandwidth_down,omitempty"`
+	DisableLossCompensation bool                   `json:"disable_loss_compensation,omitempty"`
+	Realm                   *HysteriaRealmConfig   `json:"realm,omitempty"`
+	Mimic                   *HysteriaMimicConfig   `json:"mimic,omitempty"`
+	Socks5DisableUDP        bool                   `json:"socks5_disable_udp,omitempty"`
+	HTTPRealm               string                 `json:"http_realm,omitempty"`
+	TCPForwarding           []HysteriaForwardEntry `json:"tcp_forwarding,omitempty"`
+	UDPForwarding           []HysteriaForwardEntry `json:"udp_forwarding,omitempty"`
+	TCPTProxyListen         string                 `json:"tcp_tproxy_listen,omitempty"`
+	UDPTProxyListen         string                 `json:"udp_tproxy_listen,omitempty"`
+	UDPTProxyTimeout        string                 `json:"udp_tproxy_timeout,omitempty"`
+	TCPRedirectListen       string                 `json:"tcp_redirect_listen,omitempty"`
+	TUN                     *HysteriaTUNConfig     `json:"tun,omitempty"`
+	UseCustomYAML           bool                   `json:"use_custom_yaml,omitempty"`
+	CustomYAML              string                 `json:"custom_yaml,omitempty"`
+}
+
+// IsHysteriaProtocol reports whether proto refers to Hysteria 2.
+func IsHysteriaProtocol(proto string) bool {
+	p := strings.ToLower(strings.TrimSpace(proto))
+	return p == "hysteria2" || p == "hy2"
+}
+
+// IsNativeHysteriaProfile reports whether p is configured to run on the standalone Hysteria 2 core.
+func IsNativeHysteriaProfile(p Profile) bool {
+	return !p.IsCustom && IsHysteriaProtocol(p.Protocol) && strings.EqualFold(strings.TrimSpace(p.Settings.HyCore), "hysteria")
+}
+
+// IsStandaloneHysteriaProfile reports whether p should run Hysteria in direct standalone mode without Xray.
+func IsStandaloneHysteriaProfile(p Profile, xrayInstalled bool) bool {
+	if !IsNativeHysteriaProfile(p) {
+		return false
+	}
+	if !xrayInstalled {
+		return true
+	}
+	return p.Settings.Hysteria != nil && strings.EqualFold(strings.TrimSpace(p.Settings.Hysteria.RunMode), "standalone")
+}
+
+// PsiphonProfileConfig stores all configuration options for standalone psiphon-tunnel-core
+// and Aether-integrated Psiphon modes.
+type PsiphonProfileConfig struct {
+	RunMode              string   `json:"run_mode,omitempty"`               // "", bridge, standalone (for protocol=="psiphon")
+	Region               string   `json:"region,omitempty"`                 // "", DE, US, NL, GB, JP, ... (2-letter ISO code)
+	Mode                 string   `json:"mode,omitempty"`                   // auto, cdn, direct
+	LimitProtocols       []string `json:"limit_protocols,omitempty"`        // optional fine-grained LimitTunnelProtocols override
+	CDNSets              []string `json:"cdn_sets,omitempty"`               // FrontedMeekCDNScanBuiltInSets
+	CDNIPs               string   `json:"cdn_ips,omitempty"`                // comma/newline IP/CIDR candidates for FrontedMeekCDNScanSpec
+	CDNSNI               string   `json:"cdn_sni,omitempty"`                // comma/newline SNI server names for FrontedMeekCDNScanSpec
+	UseBuiltInCDNSpec    *bool    `json:"use_builtin_cdn_spec,omitempty"`   // FrontedMeekCDNScanUseBuiltInSpec
+	DisableTactics       *bool    `json:"disable_tactics,omitempty"`        // DisableTactics (forced true when chained over proxy unless custom JSON overrides)
+	ReadyTimeoutSecs     int      `json:"ready_timeout_secs,omitempty"`     // startup wait timeout (default 180)
+	ServerEntries        string   `json:"server_entries,omitempty"`         // optional inline embedded server entries (-serverList)
+	ServerListURL        string   `json:"server_list_url,omitempty"`        // optional RemoteServerListURLs override
+	PropagationChannelID string   `json:"propagation_channel_id,omitempty"` // default FFFFFFFFFFFFFFFF
+	SponsorID            string   `json:"sponsor_id,omitempty"`             // default FFFFFFFFFFFFFFFF
+	CustomConfigJSON     string   `json:"custom_config_json,omitempty"`     // optional JSON/JSONC overlay merged onto generated config
+}
+
+// IsPsiphonProtocol reports whether proto refers to standalone Psiphon.
+func IsPsiphonProtocol(proto string) bool {
+	return strings.EqualFold(strings.TrimSpace(proto), "psiphon")
+}
+
+// FirefoxVPNProfileConfig stores configuration options for the Firefox VPN core (arman-vpn-core).
+type FirefoxVPNProfileConfig struct {
+	SelectionMode          string   `json:"selection_mode,omitempty"`           // fastest, recommended, country, server
+	Country                string   `json:"country,omitempty"`                  // ISO-2 country code when selection_mode == "country"
+	Server                 string   `json:"server,omitempty"`                   // exact host:port when selection_mode == "server"
+	AccountID              string   `json:"account_id,omitempty"`               // optional preferred account ID on activation
+	SwitchThresholdPercent float64  `json:"switch_threshold_percent,omitempty"` // 50..100 (default 95)
+	Transport              string   `json:"transport,omitempty"`                // h2 (default), h3, h1
+	IPVersion              string   `json:"ip_version,omitempty"`               // auto, dual, ipv4, ipv6, ipv6_first
+	UpstreamConnections    int      `json:"upstream_connections,omitempty"`     // 1..8 (default 1)
+	MaxConnections         int      `json:"max_connections,omitempty"`          // default 256 (0 = unlimited)
+	IdleSleep              string   `json:"idle_sleep,omitempty"`               // e.g. 15m, 5m, 0s
+	HelloSplit             string   `json:"hello_split,omitempty"`              // auto, off, sni, first-byte, record
+	SharedRelayEnabled     *bool    `json:"shared_relay_enabled,omitempty"`     // default true
+	APIRelayEnabled        bool     `json:"api_relay_enabled,omitempty"`
+	APIRelay               string   `json:"api_relay,omitempty"`                // https://relay.example/?secret=...
+	APIRelayECH            string   `json:"api_relay_ech,omitempty"`            // on, require, off
+	APIRelayECHConfig      string   `json:"api_relay_ech_config,omitempty"`     // domain or base64 ECHConfigList
+	WarpEnabled            *bool    `json:"warp_enabled,omitempty"`             // default true (uses shared aether binary)
+	WarpAlways             bool     `json:"warp_always,omitempty"`
+	WarpOnly               bool     `json:"warp_only,omitempty"`
+	DNSServers             []string `json:"dns_servers,omitempty"`              // empty = automatic DoH
+	DNSFallbackToSystem    *bool    `json:"dns_fallback_to_system,omitempty"`   // default true
+}
+
+// IsFirefoxVPNProtocol reports whether proto refers to the Firefox VPN core.
+func IsFirefoxVPNProtocol(proto string) bool {
+	p := strings.ToLower(strings.TrimSpace(proto))
+	return p == "firefoxvpn" || p == "ffvpn" || p == "armanvpn"
+}
+
+// IsFirefoxVPNProfile reports whether p is a non-custom Firefox VPN profile.
+func IsFirefoxVPNProfile(p Profile) bool {
+	return !p.IsCustom && IsFirefoxVPNProtocol(p.Protocol)
+}
+
+// IsMozillaAllowedPort reports whether port is allowed by Mozilla's Fastly proxy servers.
+func IsMozillaAllowedPort(port int, udp bool) bool {
+	if !udp {
+		return port == 80 || port == 443 || port == 8080 || port == 8443
+	}
+	return port == 80 || port == 443 || port == 3478 || port == 8080 || port == 8443 || (port >= 49152 && port <= 65534)
+}
+
+// IsStandalonePsiphonProfile reports whether p should run Psiphon in direct standalone mode without Xray.
+func IsStandalonePsiphonProfile(p Profile, xrayInstalled bool) bool {
+	if p.IsCustom || !IsPsiphonProtocol(p.Protocol) {
+		return false
+	}
+	if p.Settings.DialerProxyID != nil && *p.Settings.DialerProxyID > 0 {
+		return false
+	}
+	if !xrayInstalled {
+		return true
+	}
+	return p.Settings.Psiphon != nil && strings.EqualFold(strings.TrimSpace(p.Settings.Psiphon.RunMode), "standalone")
+}
+
+// IsPsiphonCarrier reports whether p exposes a Psiphon TCP-only SOCKS5 carrier (standalone psiphon or Aether in chain/only mode).
+func IsPsiphonCarrier(p Profile) bool {
+	if IsPsiphonProtocol(p.Protocol) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(p.Protocol), "aether") && p.Settings.Aether != nil {
+		m := strings.ToLower(strings.TrimSpace(p.Settings.Aether.PsiphonMode))
+		return m == "only" || m == "chain"
+	}
+	return false
+}
+
+// IsUDPOnlyTarget reports whether p requires UDP transport and cannot be chained over a TCP-only carrier like Psiphon.
+func IsUDPOnlyTarget(p Profile) bool {
+	proto := strings.ToLower(strings.TrimSpace(p.Protocol))
+	if proto == "wireguard" || proto == "wg" || IsHysteriaProtocol(proto) {
+		return true
+	}
+	netName := strings.ToLower(strings.TrimSpace(p.Settings.Network))
+	if netName == "" {
+		netName = strings.ToLower(strings.TrimSpace(p.Network))
+	}
+	if netName == "kcp" {
+		return true
+	}
+	if proto == "aether" {
+		ap := "masque"
+		tr := "h3"
+		if p.Settings.Aether != nil {
+			if v := strings.ToLower(strings.TrimSpace(p.Settings.Aether.Protocol)); v != "" {
+				ap = v
+			}
+			if v := strings.ToLower(strings.TrimSpace(p.Settings.Aether.Transport)); v != "" {
+				tr = v
+			}
+		}
+		if ap == "wg" || ap == "wireguard" || ap == "warp" || ap == "gool" || ap == "gool-classic" || ap == "wiw" || ap == "warp-in-warp" {
+			return true
+		}
+		if (ap == "masque" || ap == "mim" || ap == "masque-in-masque" || ap == "wg-over-masque") && tr != "h2" {
+			return true
+		}
+	}
+	return false
+}
+
+// AetherProfileConfig stores all non-Tor options for the CluvexStudio/Aether WARP/MASQUE core.
 type AetherProfileConfig struct {
 	Protocol           string `json:"protocol,omitempty"`             // masque, wg, wg-over-masque, gool, mim
 	Transport          string `json:"transport,omitempty"`            // h3, h2
@@ -41,8 +282,10 @@ type AetherProfileConfig struct {
 	Gateway            bool   `json:"gateway,omitempty"`              // --gateway
 	APIAddress         string `json:"api_address,omitempty"`          // --api-address
 	APISNI             string `json:"api_sni,omitempty"`              // --api-sni
-	APIHost            string `json:"api_host,omitempty"`             // --api-host
-	CustomArgs         string `json:"custom_args,omitempty"`          // optional hand-written CLI flags override
+	APIHost            string                `json:"api_host,omitempty"`             // --api-host
+	PsiphonMode        string                `json:"psiphon_mode,omitempty"`         // "", off, chain, reverse, only
+	Psiphon            *PsiphonProfileConfig `json:"psiphon,omitempty"`              // optional Psiphon settings for Aether Psiphon modes
+	CustomArgs         string                `json:"custom_args,omitempty"`          // optional hand-written CLI flags override
 }
 
 // ProfileSettings stores protocol-specific outbound, transport, TLS/REALITY, FinalMask, and Aether fields.
@@ -68,8 +311,10 @@ type ProfileSettings struct {
 	HyMaxIdleTimeout          int                  `json:"hy_max_idle_timeout,omitempty"`
 	HyKeepAlivePeriod         int                  `json:"hy_keep_alive_period,omitempty"`
 	HyDisablePMTU             bool                 `json:"hy_disable_pmtu,omitempty"`
-	HyUDPHopPorts             string               `json:"hy_udphop_ports,omitempty"`
-	HyUDPHopInterval          string               `json:"hy_udphop_interval,omitempty"`
+	HyUDPHopPorts             string                 `json:"hy_udphop_ports,omitempty"`
+	HyUDPHopInterval          string                 `json:"hy_udphop_interval,omitempty"`
+	HyCore                    string                 `json:"hy_core,omitempty"` // "", xray, hysteria
+	Hysteria                  *HysteriaProfileConfig `json:"hysteria,omitempty"`
 	TLS                       string               `json:"tls,omitempty"`
 	SNI                       string               `json:"sni,omitempty"`
 	Fingerprint               string               `json:"fingerprint,omitempty"`
@@ -129,8 +374,140 @@ type ProfileSettings struct {
 	WGNoKernelTun             bool                 `json:"wg_no_kernel_tun,omitempty"`
 	WGRemoteDNS               []string             `json:"wg_remote_dns,omitempty"`
 	WGDomainStrategy          string               `json:"wg_domain_strategy,omitempty"`
-	Aether               *AetherProfileConfig `json:"aether,omitempty"`
-	CustomJSON           string               `json:"custom_json,omitempty"`
+	Aether               *AetherProfileConfig     `json:"aether,omitempty"`
+	DNSTunnel            *DNSTunnelProfileConfig  `json:"dnstunnel,omitempty"`
+	Psiphon              *PsiphonProfileConfig    `json:"psiphon,omitempty"`
+	FirefoxVPN           *FirefoxVPNProfileConfig `json:"firefoxvpn,omitempty"`
+	CustomJSON           string                   `json:"custom_json,omitempty"`
+}
+
+// MasterStormConfig stores tuning options specific to MasterDnsVPN and StormDNS.
+type MasterStormConfig struct {
+	BalancingStrategy   int     `json:"balancing_strategy,omitempty"`    // 0..9 (default 9)
+	UploadDupCount      int     `json:"upload_dup_count,omitempty"`      // 1..N
+	DownloadDupCount    int     `json:"download_dup_count,omitempty"`    // 1..N
+	UploadSetupDupCount int     `json:"upload_setup_dup_count,omitempty"`
+	DownloadSetupDupCnt int     `json:"download_setup_dup_count,omitempty"`
+	ARQWindowSize       int     `json:"arq_window_size,omitempty"`
+	PingWatchdogSec     float64 `json:"ping_watchdog_sec,omitempty"`
+	LocalDNSEnabled     bool    `json:"local_dns_enabled,omitempty"`
+	RecheckInactive     bool    `json:"recheck_inactive,omitempty"`
+	AutoDisableTimeout  bool    `json:"auto_disable_timeout,omitempty"`
+}
+
+// CottenDNSConfig stores tunnel, transport, IP-mode, and rate-limiting options for CottenDNS.
+type CottenDNSConfig struct {
+	TunnelMode            string  `json:"tunnel_mode,omitempty"`              // legacy, cottenmax
+	ConfigPreset          string  `json:"config_preset,omitempty"`            // default, speed, survival, tcp-survival, master-storm
+	TransportMode         string  `json:"transport_mode,omitempty"`           // preset, auto, udp, tcp, dot, doh
+	DeliveryMode          string  `json:"delivery_mode,omitempty"`            // preset, default, ...
+	QNameMode             string  `json:"qname_mode,omitempty"`               // preset, default, ...
+	IPMode                string  `json:"ip_mode,omitempty"`                  // preset, auto, dual, ipv4, ipv6
+	QueryRateLimit        string  `json:"query_rate_limit,omitempty"`         // off or numeric QPS
+	QueryRateScope        string  `json:"query_rate_scope,omitempty"`         // total, resolver, domain
+	QueryRateBurst        int     `json:"query_rate_burst,omitempty"`
+	QueryTimingJitter     float64 `json:"query_timing_jitter,omitempty"`
+	TLSServerName         string  `json:"tls_server_name,omitempty"`
+	TLSPin                string  `json:"tls_pin,omitempty"`
+	TLSInsecureSkipVerify bool    `json:"tls_insecure_skip_verify,omitempty"`
+	DoTPort               int     `json:"dot_port,omitempty"`
+	DoHPort               int     `json:"doh_port,omitempty"`
+	DoHPath               string  `json:"doh_path,omitempty"`
+}
+
+// CottenMaxConfig stores CottenMax-specific options (traffic profiles, FEC, padding, discovery).
+type CottenMaxConfig struct {
+	TrafficProfile        string `json:"traffic_profile,omitempty"`        // full, low
+	LowReductionPct       int    `json:"low_reduction_pct,omitempty"`      // 10..90 (default 35)
+	FECDownloadEnabled    bool   `json:"fec_download_enabled,omitempty"`
+	FECDataShards         int    `json:"fec_data_shards,omitempty"`        // 2..16 (default 4)
+	FECParityShards       int    `json:"fec_parity_shards,omitempty"`      // 1..4 (default 1)
+	DNSPaddingBlockSize   int    `json:"dns_padding_block_size,omitempty"`
+	QNameLabelJitter      bool   `json:"qname_label_jitter,omitempty"`
+	QNameLossGuard        *bool  `json:"qname_loss_guard,omitempty"`
+	HoldMs                int    `json:"hold_ms,omitempty"`
+	MaxInflight           int    `json:"max_inflight,omitempty"`           // up to 4096 (default 256)
+	DiscoveryEnabled      *bool  `json:"discovery_enabled,omitempty"`
+	DiscoveryCountry      string `json:"discovery_country,omitempty"`
+	DiscoveryWant         int    `json:"discovery_want,omitempty"`         // up to 4096 (default 16)
+	DiscoveryConcurrency  int    `json:"discovery_concurrency,omitempty"`
+	DiscoveryPaceMs       int    `json:"discovery_pace_ms,omitempty"`
+	DiscoverySampleRanges int    `json:"discovery_sample_ranges,omitempty"`
+}
+
+// SoarConfig stores transport, discovery, and QNAME/stream tuning for native Lantern Soar.
+type SoarConfig struct {
+	Preset               string `json:"preset,omitempty"`                 // default, conservative, fast
+	Transport            string `json:"transport,omitempty"`              // auto, on, only, off
+	Discovery            *bool  `json:"discovery,omitempty"`
+	Country              string `json:"country,omitempty"`                // IR, GLOBAL (or "")
+	DiscoveryWant        int    `json:"discovery_want,omitempty"`
+	DiscoveryConcurrency int    `json:"discovery_concurrency,omitempty"`
+	DiscoveryPaceMs      int    `json:"discovery_pace_ms,omitempty"`
+	SampleRanges         int    `json:"sample_ranges,omitempty"`
+	SafeQName            int    `json:"safe_qname,omitempty"`
+	MaxQName             int    `json:"max_qname,omitempty"`
+	MaxAnswer            int    `json:"max_answer,omitempty"`
+	HoldMs               int    `json:"hold_ms,omitempty"`
+	MaxInflight          int    `json:"max_inflight,omitempty"`
+	MaxPathWindow        int    `json:"max_path_window,omitempty"`
+	MaxStreams           int    `json:"max_streams,omitempty"`
+	StreamWindowKiB      int    `json:"stream_window_kib,omitempty"`
+	SendBufferKiB        int    `json:"send_buffer_kib,omitempty"`
+	SessionIdleSeconds   int    `json:"session_idle_seconds,omitempty"`
+	DialTimeoutSeconds   int    `json:"dial_timeout_seconds,omitempty"`
+}
+
+// DNSTunnelProfileConfig stores unified settings for MasterDNS, StormDNS, CottenDNS, CottenMax, and Soar.
+type DNSTunnelProfileConfig struct {
+	Engine            string             `json:"engine"`                        // cottendns, masterdns, stormdns, soar
+	Domains           []string           `json:"domains,omitempty"`
+	StandbyDomains    []string           `json:"standby_domains,omitempty"`
+	EncryptionKey     string             `json:"encryption_key,omitempty"`
+	EncryptionMethod  int                `json:"encryption_method,omitempty"`   // 0..5
+	ResolverProfileID *int64             `json:"resolver_profile_id,omitempty"` // Phase 2 shared resolver pool
+	Resolvers         []string           `json:"resolvers,omitempty"`
+	StartupMode       string             `json:"startup_mode,omitempty"`        // resolvers, logs
+	LogBasedVerify    *bool              `json:"log_based_verify,omitempty"`
+	TrafficWarmup     bool               `json:"traffic_warmup,omitempty"`
+	MasterStorm       *MasterStormConfig `json:"master_storm,omitempty"`
+	Cotten            *CottenDNSConfig   `json:"cotten,omitempty"`
+	CottenMax         *CottenMaxConfig   `json:"cotten_max,omitempty"`
+	Soar              *SoarConfig        `json:"soar,omitempty"`
+	RawTOMLOverrides  string             `json:"raw_toml_overrides,omitempty"`
+}
+
+// IsDNSTunnelProtocol reports whether proto refers to a DNS tunnel profile.
+func IsDNSTunnelProtocol(proto string) bool {
+	p := strings.ToLower(strings.TrimSpace(proto))
+	return p == "dnstunnel" || p == "dns-tunnel"
+}
+
+// IsDNSTunnelProfile reports whether p is a non-custom DNS tunnel profile.
+func IsDNSTunnelProfile(p Profile) bool {
+	return !p.IsCustom && IsDNSTunnelProtocol(p.Protocol)
+}
+
+// DNSTunnelEngineLabel returns a human-readable engine/mode label for a DNS tunnel profile.
+func DNSTunnelEngineLabel(p Profile) string {
+	if p.Settings.DNSTunnel == nil {
+		return "DNS Tunnel"
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Settings.DNSTunnel.Engine)) {
+	case "cottendns":
+		if p.Settings.DNSTunnel.Cotten != nil && strings.EqualFold(strings.TrimSpace(p.Settings.DNSTunnel.Cotten.TunnelMode), "cottenmax") {
+			return "CottenMax"
+		}
+		return "CottenDNS"
+	case "masterdns":
+		return "MasterDNS"
+	case "stormdns":
+		return "StormDNS"
+	case "soar":
+		return "Soar"
+	default:
+		return "DNS Tunnel"
+	}
 }
 
 // TestResult captures the latest latency and throughput measurements for a profile.

@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,3 +83,57 @@ func TestMonitorFailoverThresholdCooldownAndCandidateSelection(t *testing.T) {
 		t.Fatalf("expected switch to ID 2 after cooldown, got switchedTo=%d", switchedTo)
 	}
 }
+
+func TestMonitorDNSTunnelExtendedTimeoutAndThreshold(t *testing.T) {
+	ctx := context.Background()
+	var gotTimeout time.Duration
+	switched := false
+
+	m := NewMonitor(Dependencies{
+		GetSettings: func(context.Context) (model.AppSettings, error) {
+			s := model.DefaultSettings()
+			s.Failover.Enabled = true
+			s.Failover.FailThreshold = 2
+			s.Failover.CooldownSec = 30
+			s.Test.TimeoutSec = 5
+			return s, nil
+		},
+		IsRunning: func() bool { return true },
+		ActiveProfile: func(context.Context) (*model.Profile, error) {
+			return &model.Profile{
+				ID:       10,
+				Protocol: "dnstunnel",
+				Address:  "t.example.com",
+			}, nil
+		},
+		ListProfiles: func(context.Context) ([]model.Profile, error) {
+			return []model.Profile{
+				{ID: 10, Protocol: "dnstunnel", IsActive: true},
+				{ID: 11, Protocol: "vless", TestResult: &model.TestResult{DelayMS: intPtr(50)}},
+			}, nil
+		},
+		SwitchProfile: func(context.Context, int64) error {
+			switched = true
+			return nil
+		},
+		Probe: func(_ context.Context, _ int, _ string, timeout time.Duration) error {
+			gotTimeout = timeout
+			return fmt.Errorf("timeout")
+		},
+	})
+
+	// 3 failures should NOT trigger failover because dnstunnel raises threshold to 4
+	for i := 0; i < 3; i++ {
+		if m.CheckOnce(ctx) {
+			t.Fatalf("did not expect failover on failure %d", i+1)
+		}
+	}
+	if gotTimeout < 20*time.Second {
+		t.Fatalf("expected >= 20s timeout for dnstunnel, got %v", gotTimeout)
+	}
+	if switched {
+		t.Fatalf("unexpected switch before 4th failure")
+	}
+}
+
+func intPtr(v int) *int { return &v }

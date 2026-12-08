@@ -10,13 +10,34 @@ import type {
   BootstrapResponse,
   ConnectionEntry,
   CoreStatus,
+  DNSResolverProfile,
+  DNSTunnelPreviewResponse,
+  DNSTunnelScanEvent,
+  DNSTunnelScanRequest,
+  DNSTunnelStatus,
   DailyTraffic,
+  KevinNetStatus,
   ExitIPResult,
   ExtraInbound,
+  FirefoxVPNAccount,
+  FirefoxVPNBackupImportResult,
+  FirefoxVPNBackupInspectResult,
+  FirefoxVPNConnectionTestResult,
+  FirefoxVPNDNSTestResponse,
+  FirefoxVPNEdgesResponse,
+  FirefoxVPNLocationPingResult,
+  FirefoxVPNLocationsResponse,
+  FirefoxVPNRelayTestResult,
+  FirefoxVPNSignInView,
+  FirefoxVPNStatus,
+  FirefoxVPNWarpDetails,
+  FirefoxVPNWarpTestResult,
   GeoStatus,
   HealthResponse,
+  HysteriaStatus,
   LogEntry,
   Profile,
+  PsiphonStatus,
   ReleaseInfo,
   RouteTestResult,
   RoutingRule,
@@ -147,7 +168,15 @@ export const getBootstrap = (signal?: AbortSignal) =>
 
 // Core & Geo & Logs
 export const getCoreStatus = () =>
-  request<{ core: CoreStatus; aether?: AetherStatus; geo: GeoStatus }>("/api/v1/core/status");
+  request<{
+    core: CoreStatus;
+    aether?: AetherStatus;
+    psiphon?: PsiphonStatus;
+    hysteria?: HysteriaStatus;
+    dnstunnel?: DNSTunnelStatus;
+    firefoxvpn?: FirefoxVPNStatus;
+    geo: GeoStatus;
+  }>("/api/v1/core/status");
 
 export const getCoreReleases = (useProxy = false) =>
   request<{ releases: ReleaseInfo[] }>(
@@ -177,7 +206,14 @@ export const startCore = () =>
   request<{ core: CoreStatus }>("/api/v1/core/start", { method: "POST" });
 
 export const stopCore = () =>
-  request<{ core: CoreStatus; aether?: AetherStatus }>("/api/v1/core/stop", { method: "POST" });
+  request<{
+    core: CoreStatus;
+    aether?: AetherStatus;
+    psiphon?: PsiphonStatus;
+    hysteria?: HysteriaStatus;
+    dnstunnel?: DNSTunnelStatus;
+    firefoxvpn?: FirefoxVPNStatus;
+  }>("/api/v1/core/stop", { method: "POST" });
 
 export const restartCore = () =>
   request<{ core: CoreStatus }>("/api/v1/core/restart", { method: "POST" });
@@ -201,6 +237,7 @@ export const installAether = (payload: {
   request<{
     core: { installed: boolean; version: string; path: string };
     aether: AetherStatus;
+    psiphon?: PsiphonStatus;
   }>("/api/v1/aether/install", {
     method: "POST",
     body: JSON.stringify(payload),
@@ -212,6 +249,7 @@ export const uploadAether = (file: File) => {
   return request<{
     core: { installed: boolean; version: string; path: string };
     aether: AetherStatus;
+    psiphon?: PsiphonStatus;
   }>("/api/v1/aether/upload", {
     method: "POST",
     body: form,
@@ -255,6 +293,440 @@ export const previewAetherCommand = (profile: Partial<Profile>) =>
   request<{ command: string; args: string[] }>("/api/v1/aether/preview-command", {
     method: "POST",
     body: JSON.stringify(profile),
+  });
+
+// Psiphon Core (psiphon-tunnel-core)
+export const getPsiphonStatus = () =>
+  request<{ psiphon: PsiphonStatus }>("/api/v1/psiphon/status");
+
+export const getPsiphonReleases = (useProxy = false) =>
+  request<{ releases: ReleaseInfo[] }>(
+    `/api/v1/psiphon/releases?use_proxy=${useProxy ? "true" : "false"}`,
+  );
+
+export const installPsiphon = (payload: {
+  version: string;
+  use_proxy: boolean;
+  mirror_url: string;
+}) =>
+  request<{
+    core: { installed: boolean; version: string; path: string };
+    psiphon: PsiphonStatus;
+  }>("/api/v1/psiphon/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const uploadPsiphon = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{
+    core: { installed: boolean; version: string; path: string };
+    psiphon: PsiphonStatus;
+  }>("/api/v1/psiphon/upload", {
+    method: "POST",
+    body: form,
+  });
+};
+
+export const stopPsiphon = () =>
+  request<{ psiphon: PsiphonStatus }>("/api/v1/psiphon/stop", { method: "POST" });
+
+export const previewPsiphonConfig = (profile: Partial<Profile>) =>
+  request<{ json: string; warnings: string[]; mode: string }>(
+    "/api/v1/psiphon/preview-config",
+    {
+      method: "POST",
+      body: JSON.stringify(profile),
+    },
+  );
+
+// Firefox VPN Core (arman-vpn-core)
+export const getFirefoxVPNStatus = () =>
+  request<{ firefoxvpn: FirefoxVPNStatus }>("/api/v1/firefoxvpn/status");
+
+export const getFirefoxVPNReleases = (useProxy = false) =>
+  request<{ releases: ReleaseInfo[] }>(
+    `/api/v1/firefoxvpn/releases?use_proxy=${useProxy ? "true" : "false"}`,
+  );
+
+export const installFirefoxVPN = (payload: {
+  version: string;
+  use_proxy: boolean;
+  mirror_url: string;
+}) =>
+  request<{
+    core: { installed: boolean; version: string; path: string };
+    firefoxvpn: FirefoxVPNStatus;
+  }>("/api/v1/firefoxvpn/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const uploadFirefoxVPN = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{
+    core: { installed: boolean; version: string; path: string };
+    firefoxvpn: FirefoxVPNStatus;
+  }>("/api/v1/firefoxvpn/upload", {
+    method: "POST",
+    body: form,
+  });
+};
+
+export const stopFirefoxVPN = () =>
+  request<{ firefoxvpn: FirefoxVPNStatus }>("/api/v1/firefoxvpn/stop", {
+    method: "POST",
+  });
+
+export const previewFirefoxVPNConfig = (profile: Partial<Profile>) =>
+  request<{ json: string; warnings?: string[] }>(
+    "/api/v1/firefoxvpn/preview-config",
+    {
+      method: "POST",
+      body: JSON.stringify(profile),
+    },
+  );
+
+export const listFirefoxVPNAccounts = () =>
+  request<{ accounts: FirefoxVPNAccount[]; switch_threshold_percent: number }>(
+    "/api/v1/firefoxvpn/accounts",
+  );
+
+export const setFirefoxVPNAccountThreshold = (switch_threshold_percent: number) =>
+  request<{ switch_threshold_percent: number }>(
+    "/api/v1/firefoxvpn/accounts/threshold",
+    {
+      method: "PUT",
+      body: JSON.stringify({ switch_threshold_percent }),
+    },
+  );
+
+export const reorderFirefoxVPNAccounts = (ids: string[]) =>
+  request<{ ok: boolean }>("/api/v1/firefoxvpn/accounts/order", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+
+export const activateFirefoxVPNAccount = (id: string) =>
+  request<{ ok: boolean }>(
+    `/api/v1/firefoxvpn/accounts/${encodeURIComponent(id)}/activate`,
+    { method: "POST" },
+  );
+
+export const setFirefoxVPNAccountEnabled = (id: string, enabled: boolean) =>
+  request<{ ok: boolean }>(
+    `/api/v1/firefoxvpn/accounts/${encodeURIComponent(id)}/enabled`,
+    {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    },
+  );
+
+export const refreshFirefoxVPNAccount = (id: string) =>
+  request<{ ok: boolean }>(
+    `/api/v1/firefoxvpn/accounts/${encodeURIComponent(id)}/refresh`,
+    { method: "POST" },
+  );
+
+export const deleteFirefoxVPNAccount = (id: string) =>
+  request<{ ok: boolean }>(
+    `/api/v1/firefoxvpn/accounts/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+
+export const startFirefoxVPNSignIn = (payload: {
+  email?: string;
+  password?: string;
+  account_id?: string;
+}) =>
+  request<FirefoxVPNSignInView>("/api/v1/firefoxvpn/signin", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const startFirefoxVPNBrowserSignIn = (payload: {
+  email: string;
+  session_token: string;
+}) =>
+  request<FirefoxVPNSignInView>("/api/v1/firefoxvpn/signin/browser", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getFirefoxVPNSignIn = (id: string) =>
+  request<FirefoxVPNSignInView>(
+    `/api/v1/firefoxvpn/signin/${encodeURIComponent(id)}`,
+  );
+
+export const answerFirefoxVPNSignIn = (id: string, value: string) =>
+  request<FirefoxVPNSignInView>(
+    `/api/v1/firefoxvpn/signin/${encodeURIComponent(id)}`,
+    {
+      method: "POST",
+      body: JSON.stringify({ value }),
+    },
+  );
+
+export const cancelFirefoxVPNSignIn = (id: string) =>
+  request<{ cancelled: boolean }>(
+    `/api/v1/firefoxvpn/signin/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+
+export const exportFirefoxVPNBackup = async () => {
+  const res = await fetch("/api/v1/firefoxvpn/backup", {
+    credentials: "same-origin",
+  });
+  if (res.status === 401) {
+    onUnauthorizedHandler?.();
+    throw new UnauthorizedError("session expired");
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) msg = parsed.error;
+    } catch {
+      if (text.trim()) msg = text.trim();
+    }
+    throw new Error(msg);
+  }
+  const cd = res.headers.get("Content-Disposition") || "";
+  const match = /filename="?([^"]+)"?/i.exec(cd);
+  const filename = match?.[1] || "firefox-vpn-backup.zip";
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+};
+
+export const inspectFirefoxVPNBackup = (dataBase64: string) =>
+  request<FirefoxVPNBackupInspectResult>("/api/v1/firefoxvpn/backup/inspect", {
+    method: "POST",
+    body: JSON.stringify({ data: dataBase64 }),
+  });
+
+export const importFirefoxVPNBackup = (dataBase64: string) =>
+  request<FirefoxVPNBackupImportResult>("/api/v1/firefoxvpn/backup/import", {
+    method: "POST",
+    body: JSON.stringify({ data: dataBase64 }),
+  });
+
+export const listFirefoxVPNLocations = () =>
+  request<FirefoxVPNLocationsResponse>("/api/v1/firefoxvpn/locations");
+
+export const pingFirefoxVPNLocations = (payload?: {
+  codes?: string[];
+  fresh?: boolean;
+}) =>
+  request<FirefoxVPNLocationPingResult>("/api/v1/firefoxvpn/locations/ping", {
+    method: "POST",
+    body: JSON.stringify(payload ?? { fresh: true }),
+  });
+
+export const cancelFirefoxVPNLocationsPing = () =>
+  request<{ cancelled: boolean }>("/api/v1/firefoxvpn/locations/ping/cancel", {
+    method: "POST",
+  });
+
+export const testFirefoxVPNConnection = () =>
+  request<FirefoxVPNConnectionTestResult>("/api/v1/firefoxvpn/test", {
+    method: "POST",
+  });
+
+export const testFirefoxVPNRelay = (url?: string) =>
+  request<FirefoxVPNRelayTestResult>("/api/v1/firefoxvpn/relay/test", {
+    method: "POST",
+    body: JSON.stringify(url ? { url } : {}),
+  });
+
+export const testFirefoxVPNDNS = (servers?: string[]) =>
+  request<FirefoxVPNDNSTestResponse>("/api/v1/firefoxvpn/dns/test", {
+    method: "POST",
+    body: JSON.stringify(servers ? { servers } : {}),
+  });
+
+export const getFirefoxVPNWarp = () =>
+  request<FirefoxVPNWarpDetails>("/api/v1/firefoxvpn/warp");
+
+export const testFirefoxVPNWarp = () =>
+  request<FirefoxVPNWarpTestResult>("/api/v1/firefoxvpn/warp/test", {
+    method: "POST",
+  });
+
+export const clearFirefoxVPNWarp = () =>
+  request<{ ok: boolean }>("/api/v1/firefoxvpn/warp/clear", {
+    method: "POST",
+  });
+
+export const getFirefoxVPNEdges = () =>
+  request<FirefoxVPNEdgesResponse>("/api/v1/firefoxvpn/edges");
+
+// Hysteria 2 Core
+export const getHysteriaStatus = () =>
+  request<{ hysteria: HysteriaStatus }>("/api/v1/hysteria/status");
+
+export const getHysteriaReleases = (useProxy = false) =>
+  request<{ releases: ReleaseInfo[] }>(
+    `/api/v1/hysteria/releases?use_proxy=${useProxy ? "true" : "false"}`,
+  );
+
+export const installHysteria = (payload: {
+  version: string;
+  use_proxy: boolean;
+  mirror_url: string;
+}) =>
+  request<{
+    core: { installed: boolean; version: string; path: string };
+    hysteria: HysteriaStatus;
+  }>("/api/v1/hysteria/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const uploadHysteria = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{
+    core: { installed: boolean; version: string; path: string };
+    hysteria: HysteriaStatus;
+  }>("/api/v1/hysteria/upload", {
+    method: "POST",
+    body: form,
+  });
+};
+
+export const stopHysteria = () =>
+  request<{ hysteria: HysteriaStatus }>("/api/v1/hysteria/stop", { method: "POST" });
+
+export const previewHysteriaConfig = (profile: Partial<Profile>) =>
+  request<{ yaml: string; warnings?: string[]; mode?: string }>(
+    "/api/v1/hysteria/preview-config",
+    {
+      method: "POST",
+      body: JSON.stringify(profile),
+    },
+  );
+
+// DNS Tunnel Engines (CottenDNS / CottenMax / MasterDNS / StormDNS / Soar)
+export const getDNSTunnelStatus = () =>
+  request<{ dnstunnel: DNSTunnelStatus }>("/api/v1/dnstunnel/status");
+
+export const getDNSTunnelReleases = (engine: string, useProxy = false) =>
+  request<{ releases: ReleaseInfo[] }>(
+    `/api/v1/dnstunnel/releases?engine=${encodeURIComponent(engine)}&use_proxy=${useProxy ? "true" : "false"}`,
+  );
+
+export const installDNSTunnel = (payload: {
+  engine: string;
+  version: string;
+  use_proxy: boolean;
+  mirror_url: string;
+}) =>
+  request<{
+    core: { installed: boolean; version: string; path: string };
+    dnstunnel: DNSTunnelStatus;
+  }>("/api/v1/dnstunnel/install", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const uploadDNSTunnel = (engine: string, file: File) => {
+  const form = new FormData();
+  form.append("engine", engine);
+  form.append("file", file);
+  return request<{
+    core: { installed: boolean; version: string; path: string };
+    dnstunnel: DNSTunnelStatus;
+  }>("/api/v1/dnstunnel/upload", {
+    method: "POST",
+    body: form,
+  });
+};
+
+export const stopDNSTunnel = () =>
+  request<{ dnstunnel: DNSTunnelStatus }>("/api/v1/dnstunnel/stop", {
+    method: "POST",
+  });
+
+export const previewDNSTunnelConfig = (profile: Partial<Profile>) =>
+  request<DNSTunnelPreviewResponse>("/api/v1/dnstunnel/preview-config", {
+    method: "POST",
+    body: JSON.stringify(profile),
+  });
+
+export const listDNSResolverProfiles = () =>
+  request<{ profiles: DNSResolverProfile[]; kevinnet: KevinNetStatus }>(
+    "/api/v1/dnstunnel/resolvers",
+  );
+
+export const createDNSResolverProfile = (payload: {
+  name: string;
+  description?: string;
+  source?: string;
+  resolvers?: string[];
+  raw_text?: string;
+}) =>
+  request<{ profile: DNSResolverProfile; truncated?: boolean; invalid?: number }>(
+    "/api/v1/dnstunnel/resolvers",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+
+export const updateDNSResolverProfile = (
+  id: number,
+  payload: {
+    name: string;
+    description?: string;
+    source?: string;
+    resolvers?: string[];
+    raw_text?: string;
+  },
+) =>
+  request<{ profile: DNSResolverProfile; truncated?: boolean; invalid?: number }>(
+    `/api/v1/dnstunnel/resolvers/${id}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    },
+  );
+
+export const deleteDNSResolverProfile = (id: number) =>
+  request<{ ok: boolean }>(`/api/v1/dnstunnel/resolvers/${id}`, {
+    method: "DELETE",
+  });
+
+export const updateKevinNetDataset = (payload: {
+  use_proxy?: boolean;
+  mirror_url?: string;
+}) =>
+  request<{ kevinnet: KevinNetStatus; profile: DNSResolverProfile }>(
+    "/api/v1/dnstunnel/resolvers/kevinnet/update",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+
+export const scanDNSTunnelResolvers = (payload: DNSTunnelScanRequest) =>
+  request<DNSTunnelScanEvent>("/api/v1/dnstunnel/scan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const cancelDNSTunnelScan = () =>
+  request<{ cancelled: boolean }>("/api/v1/dnstunnel/scan/cancel", {
+    method: "POST",
   });
 
 export const updateGeo = (payload: { use_proxy: boolean; mirror_url: string }) =>
@@ -304,12 +776,20 @@ export const listProfiles = (group = "all", q = "") => {
   return request<{ profiles: Profile[] }>(`/api/v1/profiles?${params.toString()}`);
 };
 
-export const importProfiles = (text: string, subscription_id: number | null) =>
+export const importProfiles = (
+  text: string,
+  subscription_id: number | null,
+  hysteria_core?: string,
+) =>
   request<{ imported: number; profiles: Profile[]; parse_errors?: string[] }>(
     "/api/v1/profiles/import",
     {
       method: "POST",
-      body: JSON.stringify({ text, subscription_id }),
+      body: JSON.stringify({
+        text,
+        subscription_id,
+        ...(hysteria_core ? { hysteria_core } : {}),
+      }),
     },
   );
 
@@ -335,7 +815,13 @@ export const bulkDeleteProfiles = (ids: number[]) =>
   });
 
 export const activateProfile = (id: number) =>
-  request<{ profile: Profile; core: CoreStatus; warning?: string }>(
+  request<{
+    profile: Profile;
+    core: CoreStatus;
+    psiphon?: PsiphonStatus;
+    firefoxvpn?: FirefoxVPNStatus;
+    warning?: string;
+  }>(
     `/api/v1/profiles/${id}/activate`,
     { method: "POST" },
   );

@@ -28,10 +28,38 @@ import { useI18n } from "../lib/i18n";
 import type {
   AetherProfileConfig,
   AetherScanEvent,
+  DNSTunnelProfileConfig,
+  DNSTunnelStatus,
+  FirefoxVPNPingStreamEvent,
+  FirefoxVPNProfileConfig,
+  FirefoxVPNRelayStreamEvent,
+  FirefoxVPNStatus,
+  HysteriaProfileConfig,
   Profile,
   ProfileSettings,
+  PsiphonProfileConfig,
+  PsiphonStatus,
 } from "../lib/types";
 import { AetherExtraTabPanels, AetherGeneralSection } from "./AetherEditorTabs";
+import {
+  DNSTunnelExtraTabPanels,
+  DNSTunnelGeneralSection,
+} from "./DNSTunnelEditorTabs";
+import {
+  DEFAULT_FIREFOXVPN_CFG,
+  FirefoxVPNExtraTabPanels,
+  FirefoxVPNGeneralSection,
+} from "./FirefoxVPNEditorTabs";
+import {
+  PsiphonCDNAndAdvancedFields,
+  PsiphonChainAndPreview,
+  PsiphonRegionAndModeFields,
+} from "./PsiphonEditorTabs";
+import {
+  HysteriaEngineSelector,
+  HysteriaExtraTabPanels,
+  HysteriaGeneralSection,
+} from "./HysteriaEditorTabs";
 import { FlagText } from "./FlagText";
 import { Modal } from "./Modal";
 import { useToast } from "./Toast";
@@ -43,7 +71,16 @@ interface ProfileEditorModalProps {
   allProfiles: Profile[];
   defaultSubscriptionID: number | null;
   aetherInstalled?: boolean;
+  psiphonStatus?: PsiphonStatus | null;
+  hysteriaInstalled?: boolean;
+  dnstunnelStatus?: DNSTunnelStatus | null;
+  dnsPoolsVersion?: number;
+  onOpenDNSScanner?: (opts?: { tab?: "pools" | "scanner"; targetProfileId?: number }) => void;
   aetherScanEvent?: AetherScanEvent | null;
+  firefoxvpnStatus?: FirefoxVPNStatus | null;
+  firefoxvpnPingEvent?: FirefoxVPNPingStreamEvent | null;
+  firefoxvpnRelayEvent?: FirefoxVPNRelayStreamEvent | null;
+  onRefreshCore?: () => void;
   onSaved: () => Promise<void>;
 }
 
@@ -57,9 +94,47 @@ const DEFAULT_AETHER_CFG: AetherProfileConfig = {
   quick_reconnect: true,
 };
 
+const DEFAULT_DNSTUNNEL_CFG: DNSTunnelProfileConfig = {
+  engine: "cottendns",
+  domains: [],
+  encryption_key: "",
+  encryption_method: 1,
+  resolvers: [],
+  startup_mode: "resolvers",
+};
+
 const DEFAULT_VISION_SEED: [number, number, number, number] = [900, 500, 900, 256];
 
-type EditorTab = "general" | "transport" | "security" | "finalmask" | "preview";
+function sanitizeNonNegativeIntInput(raw: string): string {
+  if (raw === "") return "";
+  const digits = raw.replace(/\D+/g, "");
+  if (digits === "") return "";
+  return digits.replace(/^0+(?=\d)/, "");
+}
+
+type EditorTab =
+  | "general"
+  | "transport"
+  | "security"
+  | "finalmask"
+  | "preview"
+  | "ff_transport"
+  | "ff_anticensor"
+  | "ff_dns";
+
+function isMozillaAllowedPort(port: number, udp: boolean): boolean {
+  if (!udp) {
+    return port === 80 || port === 443 || port === 8080 || port === 8443;
+  }
+  return (
+    port === 80 ||
+    port === 443 ||
+    port === 3478 ||
+    port === 8080 ||
+    port === 8443 ||
+    (port >= 49152 && port <= 65534)
+  );
+}
 
 const FINGERPRINT_PRESETS_TLS = [
   "chrome",
@@ -434,7 +509,16 @@ export function ProfileEditorModal({
   allProfiles,
   defaultSubscriptionID,
   aetherInstalled = false,
+  psiphonStatus = null,
+  hysteriaInstalled = false,
+  dnstunnelStatus = null,
+  dnsPoolsVersion = 0,
+  onOpenDNSScanner,
   aetherScanEvent = null,
+  firefoxvpnStatus = null,
+  firefoxvpnPingEvent = null,
+  firefoxvpnRelayEvent = null,
+  onRefreshCore,
   onSaved,
 }: ProfileEditorModalProps) {
   const { pushToast } = useToast();
@@ -449,6 +533,9 @@ export function ProfileEditorModal({
     security: null,
     finalmask: null,
     preview: null,
+    ff_transport: null,
+    ff_anticensor: null,
+    ff_dns: null,
   });
 
   const [tab, setTab] = useState<EditorTab>("general");
@@ -478,8 +565,8 @@ export function ProfileEditorModal({
   // Hysteria2
   const [obfs, setObfs] = useState("");
   const [obfsPassword, setObfsPassword] = useState("");
-  const [upMbps, setUpMbps] = useState(0);
-  const [downMbps, setDownMbps] = useState(0);
+  const [upMbps, setUpMbps] = useState("");
+  const [downMbps, setDownMbps] = useState("");
   const [hyCongestion, setHyCongestion] = useState("");
   const [hyUDPIdleTimeout, setHyUDPIdleTimeout] = useState(0);
   const [hyMaxIdleTimeout, setHyMaxIdleTimeout] = useState(0);
@@ -487,6 +574,9 @@ export function ProfileEditorModal({
   const [hyDisablePMTU, setHyDisablePMTU] = useState(false);
   const [hyUDPHopPorts, setHyUDPHopPorts] = useState("");
   const [hyUDPHopInterval, setHyUDPHopInterval] = useState("");
+  const [hyCore, setHyCore] = useState<"xray" | "hysteria">("xray");
+  const [hyCfg, setHyCfg] = useState<HysteriaProfileConfig>({ run_mode: "bridge" });
+  const [hyPreviewWarnings, setHyPreviewWarnings] = useState<string[]>([]);
 
   // WireGuard
   const [wgSecretKey, setWgSecretKey] = useState("");
@@ -556,6 +646,17 @@ export function ProfileEditorModal({
   const [aetherCfg, setAetherCfg] = useState<AetherProfileConfig>({
     ...DEFAULT_AETHER_CFG,
   });
+  const [dnsTunnelCfg, setDnsTunnelCfg] = useState<DNSTunnelProfileConfig>({
+    ...DEFAULT_DNSTUNNEL_CFG,
+  });
+  const [psiphonCfg, setPsiphonCfg] = useState<PsiphonProfileConfig>({
+    mode: "auto",
+    run_mode: "bridge",
+  });
+  const [ffCfg, setFFCfg] = useState<FirefoxVPNProfileConfig>({
+    ...DEFAULT_FIREFOXVPN_CFG,
+  });
+  const [psiPreviewMode, setPsiPreviewMode] = useState("");
 
   // Preview
   const [previewJSON, setPreviewJSON] = useState("");
@@ -590,8 +691,8 @@ export function ProfileEditorModal({
 
       setObfs("");
       setObfsPassword("");
-      setUpMbps(0);
-      setDownMbps(0);
+      setUpMbps("");
+      setDownMbps("");
       setHyCongestion("");
       setHyUDPIdleTimeout(0);
       setHyMaxIdleTimeout(0);
@@ -599,6 +700,10 @@ export function ProfileEditorModal({
       setHyDisablePMTU(false);
       setHyUDPHopPorts("");
       setHyUDPHopInterval("");
+      setHyCore("xray");
+      setHyCfg({ run_mode: "bridge" });
+      setHyPreviewWarnings([]);
+      setFFCfg({ ...DEFAULT_FIREFOXVPN_CFG });
 
       setWgSecretKey("");
       setWgPublicKey("");
@@ -662,6 +767,8 @@ export function ProfileEditorModal({
       setTargetStrategy("");
       setDialerProxyID("");
       setAetherCfg({ ...DEFAULT_AETHER_CFG });
+      setDnsTunnelCfg({ ...DEFAULT_DNSTUNNEL_CFG });
+      setPsiphonCfg({ mode: "auto", run_mode: "bridge" });
       return;
     }
 
@@ -671,7 +778,12 @@ export function ProfileEditorModal({
     setRemark(p.remark || "");
     setProtocol(proto);
     setAddress(p.address || "");
-    setPort(proto === "aether" ? p.port || 0 : p.port || 443);
+    setPort(proto === "aether" ? p.port || 0 : proto === "dnstunnel" ? p.port || 53 : p.port || 443);
+    setDnsTunnelCfg(
+      s.dnstunnel
+        ? { ...DEFAULT_DNSTUNNEL_CFG, ...s.dnstunnel }
+        : { ...DEFAULT_DNSTUNNEL_CFG },
+    );
     setUuid(s.uuid || "");
     setPassword(s.password || "");
     setUsername(s.username || "");
@@ -693,8 +805,8 @@ export function ProfileEditorModal({
 
     setObfs(s.obfs || "");
     setObfsPassword(s.obfs_password || "");
-    setUpMbps(s.up_mbps || 0);
-    setDownMbps(s.down_mbps || 0);
+    setUpMbps(s.up_mbps && s.up_mbps > 0 ? String(s.up_mbps) : "");
+    setDownMbps(s.down_mbps && s.down_mbps > 0 ? String(s.down_mbps) : "");
     setHyCongestion(s.hy_congestion || "");
     setHyUDPIdleTimeout(s.hy_udp_idle_timeout || 0);
     setHyMaxIdleTimeout(s.hy_max_idle_timeout || 0);
@@ -702,6 +814,9 @@ export function ProfileEditorModal({
     setHyDisablePMTU(Boolean(s.hy_disable_pmtu));
     setHyUDPHopPorts(s.hy_udphop_ports || "");
     setHyUDPHopInterval(s.hy_udphop_interval || "");
+    setHyCore(s.hy_core === "hysteria" ? "hysteria" : "xray");
+    setHyCfg({ run_mode: "bridge", ...(s.hysteria || {}) });
+    setHyPreviewWarnings([]);
 
     setWgSecretKey(s.wg_secret_key || "");
     setWgPublicKey(s.wg_public_key || "");
@@ -792,8 +907,25 @@ export function ProfileEditorModal({
       ...DEFAULT_AETHER_CFG,
       ...(s.aether || {}),
     });
+    setPsiphonCfg({
+      mode: "auto",
+      run_mode: "bridge",
+      ...(s.psiphon || {}),
+    });
+    setFFCfg({
+      ...DEFAULT_FIREFOXVPN_CFG,
+      ...(s.firefoxvpn || {}),
+      selection_mode:
+        s.firefoxvpn?.selection_mode ||
+        (s.firefoxvpn?.server
+          ? "server"
+          : s.firefoxvpn?.country
+            ? "country"
+            : "fastest"),
+    });
   }, [open, editingProfile]);
 
+  const isNativeHysteria = protocol === "hysteria2" && hyCore === "hysteria";
   const canTransport = supportsTransportTab(protocol);
   const canSecurity = supportsSecurityTab(protocol, network);
   const canReality = supportsReality(protocol, network);
@@ -833,6 +965,103 @@ export function ProfileEditorModal({
           badge: dialerProxyID ? "CHAIN" : aetherCfg.team ? "ZT" : undefined,
         },
         { id: "preview", label: t("editor.tabCliPreview") },
+      ];
+    }
+
+    if (protocol === "psiphon") {
+      return [
+        {
+          id: "general",
+          label: t("editor.tabGeneral"),
+          badge: psiphonCfg.region || psiphonCfg.mode || "auto",
+        },
+        {
+          id: "transport",
+          label: t("psi.tabCdnAdvanced"),
+          badge: psiphonCfg.cdn_sets?.length ? `${psiphonCfg.cdn_sets.length} CDN` : undefined,
+        },
+        {
+          id: "finalmask",
+          label: t("editor.tabChainAdvanced"),
+          badge: dialerProxyID ? "CHAIN" : undefined,
+        },
+        { id: "preview", label: t("psi.tabPreview") },
+      ];
+    }
+
+    if (protocol === "dnstunnel") {
+      return [
+        {
+          id: "general",
+          label: t("editor.tabGeneral"),
+          badge:
+            dnsTunnelCfg.engine === "cottendns" &&
+            dnsTunnelCfg.cotten?.tunnel_mode === "cottenmax"
+              ? "CottenMax"
+              : dnsTunnelCfg.engine || "cottendns",
+        },
+        { id: "transport", label: t("dnstunnel.tabTransport") },
+        { id: "finalmask", label: t("dnstunnel.tabResolvers") },
+        { id: "preview", label: t("dnstunnel.tabPreview") },
+      ];
+    }
+
+    if (protocol === "firefoxvpn") {
+      return [
+        {
+          id: "general",
+          label: t("editor.tabGeneral"),
+          badge:
+            ffCfg.selection_mode === "country" && ffCfg.country
+              ? ffCfg.country.toUpperCase()
+              : ffCfg.selection_mode || "fastest",
+        },
+        {
+          id: "ff_transport",
+          label: t("firefoxvpn.tabTransport"),
+          badge: (ffCfg.transport || "h2").toUpperCase(),
+        },
+        {
+          id: "ff_anticensor",
+          label: t("firefoxvpn.tabAntiCensor"),
+          badge: ffCfg.warp_only
+            ? "WARP"
+            : ffCfg.api_relay_enabled
+              ? "RELAY"
+              : ffCfg.hello_split && ffCfg.hello_split !== "off"
+                ? "SPLIT"
+                : undefined,
+        },
+        {
+          id: "ff_dns",
+          label: t("firefoxvpn.tabDnsPreview"),
+        },
+      ];
+    }
+
+    if (isNativeHysteria) {
+      return [
+        {
+          id: "general",
+          label: t("editor.tabGeneral"),
+          badge: hyCfg.run_mode === "standalone" ? "DIRECT" : "BRIDGE",
+        },
+        {
+          id: "transport",
+          label: t("editor.tabQuicHop"),
+          badge: hyUDPHopPorts.trim() ? "HOP" : "QUIC",
+        },
+        {
+          id: "security",
+          label: "TLS",
+          badge: hyCfg.client_cert_path || hyCfg.client_cert_pem ? "mTLS" : "TLS",
+        },
+        {
+          id: "finalmask",
+          label: t("hy.tabAdvanced"),
+          badge: hyCfg.realm?.ip_mode || hyCfg.realm?.stun_servers?.length ? "REALM" : undefined,
+        },
+        { id: "preview", label: t("hy.tabYamlPreview") },
       ];
     }
 
@@ -889,10 +1118,27 @@ export function ProfileEditorModal({
     return items;
   }, [
     protocol,
+    isNativeHysteria,
+    hyCfg.run_mode,
+    hyCfg.client_cert_path,
+    hyCfg.client_cert_pem,
+    hyCfg.realm?.ip_mode,
+    hyCfg.realm?.stun_servers?.length,
     aetherCfg.protocol,
     aetherCfg.ech,
     aetherCfg.fragment,
     aetherCfg.team,
+    psiphonCfg.region,
+    psiphonCfg.mode,
+    psiphonCfg.cdn_sets?.length,
+    dnsTunnelCfg.engine,
+    dnsTunnelCfg.cotten?.tunnel_mode,
+    ffCfg.selection_mode,
+    ffCfg.country,
+    ffCfg.transport,
+    ffCfg.warp_only,
+    ffCfg.api_relay_enabled,
+    ffCfg.hello_split,
     canTransport,
     canSecurity,
     canReality,
@@ -981,6 +1227,11 @@ export function ProfileEditorModal({
         api_sni: aetherCfg.api_sni?.trim() || undefined,
         api_host: aetherCfg.api_host?.trim() || undefined,
         custom_args: aetherCfg.custom_args?.trim() || undefined,
+        psiphon_mode: aetherCfg.psiphon_mode || undefined,
+        psiphon:
+          aetherCfg.psiphon_mode && aetherCfg.psiphon_mode !== "off"
+            ? aetherCfg.psiphon
+            : undefined,
       };
       return {
         subscription_id: subID,
@@ -1003,6 +1254,93 @@ export function ProfileEditorModal({
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+
+    if (protocol === "psiphon") {
+      const reg = (psiphonCfg.region || "").trim().toUpperCase();
+      return {
+        subscription_id: subID,
+        remark: remark.trim() || (reg ? `Psiphon ${reg}` : "Psiphon"),
+        protocol: "psiphon",
+        address: "",
+        port: 0,
+        network: psiphonCfg.mode || "auto",
+        security: "psiphon",
+        is_custom: false,
+        settings: {
+          psiphon: {
+            ...psiphonCfg,
+            region: reg || undefined,
+          },
+          dialer_proxy_id: dialerProxyID ? Number(dialerProxyID) : null,
+        },
+      };
+    }
+
+    if (protocol === "dnstunnel") {
+      const domains = (dnsTunnelCfg.domains || []).filter(Boolean);
+      const primaryDomain = domains[0] || address.trim();
+      return {
+        subscription_id: subID,
+        remark: remark.trim() || primaryDomain || "DNS Tunnel",
+        protocol: "dnstunnel",
+        address: primaryDomain,
+        port: 53,
+        network: "udp",
+        security: "none",
+        is_custom: false,
+        settings: {
+          dnstunnel: {
+            ...dnsTunnelCfg,
+            domains: domains.length > 0 ? domains : primaryDomain ? [primaryDomain] : [],
+          },
+          dialer_proxy_id: dialerProxyID ? Number(dialerProxyID) : null,
+        },
+      };
+    }
+
+    if (protocol === "firefoxvpn") {
+      const selMode = ffCfg.selection_mode || "fastest";
+      const effCountry =
+        selMode === "fastest" || selMode === "recommended"
+          ? selMode
+          : selMode === "server"
+            ? ""
+            : (ffCfg.country || "").trim().toLowerCase();
+      const customSrv = selMode === "server" ? (ffCfg.server || "").trim() : "";
+      const effAddr =
+        selMode === "server"
+          ? customSrv || "custom"
+          : effCountry || "fastest";
+      const autoRemark =
+        selMode === "country" && effCountry
+          ? `Firefox VPN (${effCountry.toUpperCase()})`
+          : selMode === "server" && customSrv
+            ? `Firefox VPN (${customSrv})`
+            : selMode === "recommended"
+              ? "Firefox VPN (Recommended)"
+              : "Firefox VPN (Fastest)";
+      const hasChain = Boolean(dialerProxyID);
+      return {
+        subscription_id: subID,
+        remark: remark.trim() || autoRemark,
+        protocol: "firefoxvpn",
+        address: effAddr,
+        port: 443,
+        network: ffCfg.transport || "h2",
+        security: "tls",
+        is_custom: false,
+        settings: {
+          firefoxvpn: {
+            ...ffCfg,
+            selection_mode: selMode,
+            country: effCountry,
+            server: customSrv || undefined,
+            warp_enabled: hasChain ? false : ffCfg.warp_enabled,
+          },
+          dialer_proxy_id: dialerProxyID ? Number(dialerProxyID) : null,
+        },
+      };
+    }
 
     if (protocol === "wireguard") {
       const wgAddrList = splitCSV(wgAddress);
@@ -1099,9 +1437,13 @@ export function ProfileEditorModal({
       obfs_password:
         protocol === "hysteria2" && obfs ? obfsPassword.trim() || undefined : undefined,
       up_mbps:
-        protocol === "hysteria2" && upMbps > 0 ? Number(upMbps) : undefined,
+        protocol === "hysteria2" && Math.max(0, Math.floor(Number(upMbps) || 0)) > 0
+          ? Math.max(0, Math.floor(Number(upMbps) || 0))
+          : undefined,
       down_mbps:
-        protocol === "hysteria2" && downMbps > 0 ? Number(downMbps) : undefined,
+        protocol === "hysteria2" && Math.max(0, Math.floor(Number(downMbps) || 0)) > 0
+          ? Math.max(0, Math.floor(Number(downMbps) || 0))
+          : undefined,
       hy_congestion:
         protocol === "hysteria2" ? hyCongestion.trim() || undefined : undefined,
       hy_udp_idle_timeout:
@@ -1121,9 +1463,11 @@ export function ProfileEditorModal({
       hy_udphop_ports:
         protocol === "hysteria2" ? hyUDPHopPorts.trim() || undefined : undefined,
       hy_udphop_interval:
-        protocol === "hysteria2" && hyUDPHopPorts.trim()
+        protocol === "hysteria2" && (hyUDPHopPorts.trim() || hyCore === "hysteria")
           ? hyUDPHopInterval.trim() || undefined
           : undefined,
+      hy_core: protocol === "hysteria2" ? hyCore : undefined,
+      hysteria: protocol === "hysteria2" && hyCore === "hysteria" ? hyCfg : undefined,
       network: effNetwork,
       host:
         effNetwork === "ws" ||
@@ -1266,12 +1610,14 @@ export function ProfileEditorModal({
     customJSON,
     defaultSubscriptionID,
     dialerProxyID,
+    dnsTunnelCfg,
     downMbps,
     echConfigList,
     echForceQuery,
     editingProfile,
     encryption,
     extraJSON,
+    ffCfg,
     finalMaskJSON,
     fingerprint,
     flow,
@@ -1290,6 +1636,8 @@ export function ProfileEditorModal({
     hyUDPHopInterval,
     hyUDPHopPorts,
     hyUDPIdleTimeout,
+    hyCore,
+    hyCfg,
     kcpCwndMultiplier,
     kcpDownlink,
     kcpMTU,
@@ -1307,6 +1655,7 @@ export function ProfileEditorModal({
     pinnedPeerCertSha256,
     port,
     protocol,
+    psiphonCfg,
     publicKey,
     remark,
     security,
@@ -1352,10 +1701,24 @@ export function ProfileEditorModal({
   const loadOutboundPreview = useCallback(async () => {
     setLoadingPreview(true);
     setPreviewErr("");
+    setHyPreviewWarnings([]);
     try {
       if (protocol === "aether") {
         const res = await api.previewAetherCommand(buildPayload());
         setPreviewJSON(res.command);
+      } else if (isNativeHysteria) {
+        const res = await api.previewHysteriaConfig(buildPayload());
+        setPreviewJSON(res.yaml);
+        setHyPreviewWarnings(res.warnings || []);
+      } else if (protocol === "psiphon") {
+        const res = await api.previewPsiphonConfig(buildPayload());
+        setPreviewJSON(res.json);
+        setHyPreviewWarnings(res.warnings || []);
+        setPsiPreviewMode(res.mode || "");
+      } else if (protocol === "dnstunnel") {
+        const res = await api.previewDNSTunnelConfig(buildPayload());
+        setPreviewJSON(res.config);
+        setHyPreviewWarnings(res.warnings || []);
       } else {
         const res = await api.previewProfileOutbound(buildPayload());
         setPreviewJSON(res.json);
@@ -1366,7 +1729,7 @@ export function ProfileEditorModal({
     } finally {
       setLoadingPreview(false);
     }
-  }, [buildPayload, protocol]);
+  }, [buildPayload, protocol, isNativeHysteria]);
 
   useEffect(() => {
     if (open && tab === "preview") {
@@ -1404,6 +1767,21 @@ export function ProfileEditorModal({
     setProtocol(next);
     if (next === "aether") {
       setPort(0);
+    } else if (next === "psiphon") {
+      setPort(0);
+      setAddress("");
+      setNetwork("auto");
+      setSecurity("psiphon");
+    } else if (next === "dnstunnel") {
+      setPort(53);
+      setNetwork("udp");
+      setSecurity("none");
+    } else if (next === "firefoxvpn") {
+      setPort(443);
+      setAddress("fastest");
+      setNetwork(ffCfg.transport || "h2");
+      setSecurity("tls");
+      setFlow("");
     } else if (next === "wireguard") {
       setNetwork("udp");
       setSecurity("none");
@@ -1486,8 +1864,10 @@ export function ProfileEditorModal({
         pushToast(t("editor.toastBadCustomJson"), "error");
         return;
       }
-    } else if (protocol === "aether") {
-      // Aether supports auto-scanning with empty endpoint address/port.
+    } else if (protocol === "aether" || protocol === "psiphon" || protocol === "firefoxvpn") {
+      // Aether, Psiphon and Firefox VPN do not require endpoint address/port.
+    } else if (isNativeHysteria && (hyCfg.server_override?.trim() || hyCfg.use_custom_yaml)) {
+      // Realm / server_override / custom YAML can omit address.
     } else {
       if (!address.trim()) {
         selectTab("general");
@@ -1657,9 +2037,12 @@ export function ProfileEditorModal({
                   <option value="vmess">VMess</option>
                   <option value="trojan">Trojan</option>
                   <option value="shadowsocks">Shadowsocks (incl. 2022)</option>
-                  <option value="hysteria2">Hysteria2 (Native Xray)</option>
+                  <option value="hysteria2">Hysteria2</option>
                   <option value="wireguard">WireGuard (Xray)</option>
                   <option value="aether">Aether (WARP / MASQUE)</option>
+                  <option value="psiphon">Psiphon (psiphon-tunnel-core)</option>
+                  <option value="dnstunnel">DNS Tunnel (Cotten / Master / Storm / Soar)</option>
+                  <option value="firefoxvpn">Firefox VPN (arman-vpn-core)</option>
                   <option value="socks">SOCKS5</option>
                   <option value="http">HTTP / HTTPS</option>
                   <option value="custom">Custom Full Xray JSON</option>
@@ -1667,7 +2050,36 @@ export function ProfileEditorModal({
               </label>
             </div>
 
-            {protocol === "aether" ? (
+            {protocol === "hysteria2" && (
+              <HysteriaEngineSelector
+                hyCore={hyCore}
+                onChangeHyCore={setHyCore}
+                hysteriaInstalled={hysteriaInstalled}
+              />
+            )}
+
+            {isNativeHysteria ? (
+              <HysteriaGeneralSection
+                address={address}
+                port={port}
+                password={password}
+                obfs={obfs}
+                obfsPassword={obfsPassword}
+                hyCongestion={hyCongestion}
+                upMbps={upMbps}
+                downMbps={downMbps}
+                onChangeAddress={setAddress}
+                onChangePort={setPort}
+                onChangePassword={setPassword}
+                onChangeObfs={setObfs}
+                onChangeObfsPassword={setObfsPassword}
+                onChangeHyCongestion={setHyCongestion}
+                onChangeUpMbps={setUpMbps}
+                onChangeDownMbps={setDownMbps}
+                cfg={hyCfg}
+                onChangeCfg={setHyCfg}
+              />
+            ) : protocol === "aether" ? (
               <AetherGeneralSection
                 address={address}
                 port={port}
@@ -1678,6 +2090,37 @@ export function ProfileEditorModal({
                 aetherInstalled={aetherInstalled}
                 aetherScanEvent={aetherScanEvent}
                 buildPayload={buildPayload}
+              />
+            ) : protocol === "psiphon" ? (
+              <div className="space-y-3">
+                {!psiphonStatus?.installed && (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-2.5 text-xs text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                    {t("psi.notInstalledHint")}
+                  </div>
+                )}
+                <PsiphonRegionAndModeFields
+                  idPrefix={idPrefix}
+                  cfg={psiphonCfg}
+                  onChangeCfg={setPsiphonCfg}
+                  availableRegions={psiphonStatus?.available_regions || []}
+                  showRunMode
+                  showDisableTactics
+                  showReadyTimeout
+                />
+              </div>
+            ) : protocol === "dnstunnel" ? (
+              <DNSTunnelGeneralSection
+                cfg={dnsTunnelCfg}
+                onChangeCfg={setDnsTunnelCfg}
+                dnstunnelStatus={dnstunnelStatus}
+              />
+            ) : protocol === "firefoxvpn" ? (
+              <FirefoxVPNGeneralSection
+                cfg={ffCfg}
+                onChangeCfg={setFFCfg}
+                firefoxvpnStatus={firefoxvpnStatus}
+                firefoxvpnPingEvent={firefoxvpnPingEvent}
+                onRefreshCore={onRefreshCore}
               />
             ) : protocol === "custom" ? (
               <div className="space-y-2">
@@ -2056,9 +2499,10 @@ export function ProfileEditorModal({
                           name="up_mbps"
                           inputMode="numeric"
                           min={0}
+                          placeholder="0"
                           aria-describedby="profile-hy-bw-help"
                           value={upMbps}
-                          onChange={(e) => setUpMbps(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                          onChange={(e) => setUpMbps(sanitizeNonNegativeIntInput(e.target.value))}
                           className="c2ray-input mt-1 tabular-nums"
                         />
                       </label>
@@ -2069,9 +2513,10 @@ export function ProfileEditorModal({
                           name="down_mbps"
                           inputMode="numeric"
                           min={0}
+                          placeholder="0"
                           aria-describedby="profile-hy-bw-help"
                           value={downMbps}
-                          onChange={(e) => setDownMbps(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                          onChange={(e) => setDownMbps(sanitizeNonNegativeIntInput(e.target.value))}
                           className="c2ray-input mt-1 tabular-nums"
                         />
                       </label>
@@ -2259,6 +2704,8 @@ export function ProfileEditorModal({
             onChangeDialerProxyID={setDialerProxyID}
             relayCandidates={relayCandidates}
             selectedRelay={selectedRelay}
+            psiphonInstalled={Boolean(psiphonStatus?.installed)}
+            psiphonAvailableRegions={psiphonStatus?.available_regions || []}
             previewCommand={previewJSON}
             previewErr={previewErr}
             loadingPreview={loadingPreview}
@@ -2266,8 +2713,101 @@ export function ProfileEditorModal({
           />
         )}
 
+        {/* PSIPHON TABS 2, 3, 4 */}
+        {protocol === "psiphon" && (
+          <>
+            {tab === "transport" && (
+              <PsiphonCDNAndAdvancedFields
+                idPrefix={idPrefix}
+                cfg={psiphonCfg}
+                onChangeCfg={setPsiphonCfg}
+                showProtocolsAndOverlay
+              />
+            )}
+            {(tab === "finalmask" || tab === "preview") && (
+              <PsiphonChainAndPreview
+                idPrefix={idPrefix}
+                activeTab={tab}
+                cfg={psiphonCfg}
+                dialerProxyID={dialerProxyID}
+                onChangeDialerProxyID={setDialerProxyID}
+                relayCandidates={relayCandidates}
+                selectedRelay={selectedRelay}
+                previewJSON={previewJSON}
+                previewWarnings={hyPreviewWarnings}
+                previewMode={psiPreviewMode}
+                previewErr={previewErr}
+                loadingPreview={loadingPreview}
+                onRefreshPreview={() => void loadOutboundPreview()}
+              />
+            )}
+          </>
+        )}
+
+        {/* HYSTERIA 2 NATIVE TABS 2, 3, 4, 5 */}
+        {isNativeHysteria && (
+          <HysteriaExtraTabPanels
+            idPrefix={idPrefix}
+            activeTab={tab}
+            cfg={hyCfg}
+            onChangeCfg={setHyCfg}
+            hyUDPHopPorts={hyUDPHopPorts}
+            hyUDPHopInterval={hyUDPHopInterval}
+            hyDisablePMTU={hyDisablePMTU}
+            onChangeHyUDPHopPorts={setHyUDPHopPorts}
+            onChangeHyUDPHopInterval={setHyUDPHopInterval}
+            onChangeHyDisablePMTU={setHyDisablePMTU}
+            sni={sni}
+            allowInsecure={allowInsecure}
+            pinnedPeerCertSha256={pinnedPeerCertSha256}
+            echConfigList={echConfigList}
+            onChangeSni={setSni}
+            onChangeAllowInsecure={setAllowInsecure}
+            onChangePinnedPeerCertSha256={setPinnedPeerCertSha256}
+            onChangeEchConfigList={setEchConfigList}
+            previewYAML={previewJSON}
+            previewWarnings={hyPreviewWarnings}
+            previewErr={previewErr}
+            loadingPreview={loadingPreview}
+            onRefreshPreview={() => void loadOutboundPreview()}
+          />
+        )}
+
+        {/* DNS TUNNEL TABS 2, 3, 4 */}
+        {protocol === "dnstunnel" && (
+          <DNSTunnelExtraTabPanels
+            activeTab={tab}
+            cfg={dnsTunnelCfg}
+            onChangeCfg={setDnsTunnelCfg}
+            editingProfileId={editingProfile?.id}
+            dnsPoolsVersion={dnsPoolsVersion}
+            onOpenDNSScanner={onOpenDNSScanner}
+            previewText={previewJSON}
+            previewWarnings={hyPreviewWarnings}
+            previewErr={previewErr}
+            loadingPreview={loadingPreview}
+            onRefreshPreview={() => void loadOutboundPreview()}
+          />
+        )}
+
+        {/* FIREFOX VPN TABS 2, 3, 4 */}
+        {protocol === "firefoxvpn" && (
+          <FirefoxVPNExtraTabPanels
+            activeTab={tab}
+            cfg={ffCfg}
+            onChangeCfg={setFFCfg}
+            dialerProxyID={dialerProxyID}
+            onChangeDialerProxyID={setDialerProxyID}
+            relayCandidates={relayCandidates}
+            selectedRelay={selectedRelay ?? undefined}
+            firefoxvpnStatus={firefoxvpnStatus}
+            firefoxvpnRelayEvent={firefoxvpnRelayEvent}
+            buildPayload={buildPayload}
+          />
+        )}
+
         {/* TAB 2: TRANSPORT / QUIC & HOP */}
-        {canTransport && (
+        {canTransport && !isNativeHysteria && (
           <div
             role="tabpanel"
             aria-labelledby={`${idPrefix}-tab-transport`}
@@ -2828,7 +3368,7 @@ export function ProfileEditorModal({
         )}
 
         {/* TAB 3: TLS / REALITY */}
-        {canSecurity && (
+        {canSecurity && !isNativeHysteria && (
           <div
             role="tabpanel"
             aria-labelledby={`${idPrefix}-tab-security`}
@@ -3034,8 +3574,8 @@ export function ProfileEditorModal({
                       <span>{t("editor.allowInsecure")}</span>
                     </label>
                     {allowInsecure && (
-                      <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
                         <span>{t("editor.allowInsecureWarn")}</span>
                       </div>
                     )}
@@ -3130,7 +3670,7 @@ export function ProfileEditorModal({
         )}
 
         {/* TAB 4: FINALMASK, CHAIN PROXY & ADVANCED */}
-        {protocol !== "custom" && protocol !== "aether" && (
+        {protocol !== "custom" && protocol !== "aether" && protocol !== "psiphon" && !isNativeHysteria && (
           <div
             role="tabpanel"
             aria-labelledby={`${idPrefix}-tab-finalmask`}
@@ -3141,7 +3681,7 @@ export function ProfileEditorModal({
               <div className="space-y-2.5 rounded-2xl border border-violet-500/25 bg-violet-500/6 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Link2 className="h-4 w-4 text-violet-400" />
+                    <Link2 className="h-4 w-4 text-violet-600 dark:text-violet-400" />
                     <div>
                       <div className="text-xs font-semibold text-[var(--text-primary)]">
                         {t("editor.chainProxyTitle")}
@@ -3175,11 +3715,39 @@ export function ProfileEditorModal({
                       {cand.remark} (
                       {cand.protocol === "aether"
                         ? `AETHER · ${(cand.settings.aether?.protocol || "masque").toUpperCase()}`
-                        : `${cand.protocol.toUpperCase()} · ${cand.address}:${cand.port}`}
+                        : cand.protocol === "psiphon"
+                          ? `PSIPHON${cand.settings.psiphon?.region ? ` · ${cand.settings.psiphon.region}` : ""}`
+                          : cand.protocol === "firefoxvpn"
+                            ? `FIREFOX VPN · ${(cand.settings.firefoxvpn?.country || cand.settings.firefoxvpn?.selection_mode || "fastest").toUpperCase()}`
+                            : `${cand.protocol.toUpperCase()} · ${cand.address}:${cand.port}`}
                       )
                     </option>
                   ))}
                 </select>
+
+                {selectedRelay &&
+                  ["firefoxvpn", "ffvpn", "armanvpn"].includes(selectedRelay.protocol.toLowerCase()) &&
+                  !isMozillaAllowedPort(
+                    Number(port) || 0,
+                    protocol === "wireguard" || protocol === "hysteria2" || network === "kcp",
+                  ) && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-2.5 text-[11px] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                      {t("firefoxvpn.mozillaPortChainWarning", { port: Number(port) || 0 })}
+                    </div>
+                  )}
+
+                {selectedRelay &&
+                  (selectedRelay.protocol.toLowerCase() === "psiphon" ||
+                    (selectedRelay.protocol.toLowerCase() === "aether" &&
+                      (selectedRelay.settings.aether?.psiphon_mode === "only" ||
+                        selectedRelay.settings.aether?.psiphon_mode === "chain"))) &&
+                  (protocol === "wireguard" ||
+                    protocol === "hysteria2" ||
+                    network === "kcp") && (
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 p-2.5 text-[11px] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                      {t("psi.udpChainWarning")}
+                    </div>
+                  )}
 
                 {selectedRelay && (
                   <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-[var(--bg-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
@@ -3189,15 +3757,15 @@ export function ProfileEditorModal({
                     <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-medium text-[var(--text-primary)]">
                       Client
                     </span>
-                    <ArrowRight className="h-3 w-3 text-violet-400" />
-                    <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-semibold text-violet-300">
+                    <ArrowRight className="h-3 w-3 text-violet-600 dark:text-violet-400" />
+                    <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-semibold text-violet-700 dark:text-violet-300">
                       <FlagText text={selectedRelay.remark} />
                     </span>
-                    <ArrowRight className="h-3 w-3 text-violet-400" />
+                    <ArrowRight className="h-3 w-3 text-violet-600 dark:text-violet-400" />
                     <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-semibold text-[var(--brand-primary)]">
                       <FlagText text={remark || address || "This Server"} />
                     </span>
-                    <ArrowRight className="h-3 w-3 text-violet-400" />
+                    <ArrowRight className="h-3 w-3 text-violet-600 dark:text-violet-400" />
                     <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-[var(--status-success)]">
                       Internet
                     </span>
@@ -3360,7 +3928,7 @@ export function ProfileEditorModal({
         )}
 
         {/* TAB 5: LIVE OUTBOUND JSON PREVIEW */}
-        {protocol !== "custom" && protocol !== "aether" && (
+        {protocol !== "custom" && protocol !== "aether" && protocol !== "psiphon" && !isNativeHysteria && (
           <div
             role="tabpanel"
             aria-labelledby={`${idPrefix}-tab-preview`}

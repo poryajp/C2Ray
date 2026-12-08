@@ -17,16 +17,18 @@ type BackupBundle struct {
 	Settings      model.AppSettings    `json:"settings"`
 	Subscriptions []model.Subscription `json:"subscriptions"`
 	Profiles      []model.Profile      `json:"profiles"`
-	RoutingRules  []model.RoutingRule  `json:"routing_rules"`
-	Balancers     []model.BalancerGroup `json:"balancers"`
+	RoutingRules        []model.RoutingRule        `json:"routing_rules"`
+	Balancers           []model.BalancerGroup      `json:"balancers"`
+	DNSResolverProfiles []model.DNSResolverProfile `json:"dns_resolver_profiles,omitempty"`
 }
 
 // BackupRestoreSummary reports counts restored by RestoreBackup.
 type BackupRestoreSummary struct {
-	Subscriptions int `json:"subscriptions"`
-	Profiles      int `json:"profiles"`
-	RoutingRules  int `json:"routing_rules"`
-	Balancers     int `json:"balancers"`
+	Subscriptions       int `json:"subscriptions"`
+	Profiles            int `json:"profiles"`
+	RoutingRules        int `json:"routing_rules"`
+	Balancers           int `json:"balancers"`
+	DNSResolverProfiles int `json:"dns_resolver_profiles"`
 }
 
 // ExportBackup exports all settings, subscriptions, profiles, routing rules, and balancers.
@@ -51,15 +53,20 @@ func ExportBackup(ctx context.Context, st *Store) (*BackupBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	dnsPools, err := NewDNSResolverRepo(st).List(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	return &BackupBundle{
-		Version:       version.Current().Version,
-		ExportedAt:    time.Now().UTC(),
-		Settings:      settings,
-		Subscriptions: subs,
-		Profiles:      profiles,
-		RoutingRules:  rules,
-		Balancers:     bals,
+		Version:             version.Current().Version,
+		ExportedAt:          time.Now().UTC(),
+		Settings:            settings,
+		Subscriptions:       subs,
+		Profiles:            profiles,
+		RoutingRules:        rules,
+		Balancers:           bals,
+		DNSResolverProfiles: dnsPools,
 	}, nil
 }
 
@@ -82,6 +89,7 @@ func RestoreBackup(ctx context.Context, st *Store, bundle BackupBundle) (BackupR
 		`DELETE FROM profiles`,
 		`DELETE FROM subscriptions`,
 		`DELETE FROM routing_rules`,
+		`DELETE FROM dns_resolver_profiles`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return summary, fmt.Errorf("clear table (%s): %w", stmt, err)
@@ -208,6 +216,24 @@ func RestoreBackup(ctx context.Context, st *Store, bundle BackupBundle) (BackupR
 			return summary, err
 		}
 		summary.Balancers++
+	}
+
+	// Restore DNS resolver profiles
+	for _, dp := range bundle.DNSResolverProfiles {
+		if dp.Resolvers == nil {
+			dp.Resolvers = []string{}
+		}
+		raw, err := json.Marshal(dp.Resolvers)
+		if err != nil {
+			return summary, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO dns_resolver_profiles (name, description, source, resolvers_json, resolver_count)
+			VALUES (?, ?, ?, ?, ?)
+		`, dp.Name, dp.Description, dp.Source, string(raw), len(dp.Resolvers)); err != nil {
+			return summary, err
+		}
+		summary.DNSResolverProfiles++
 	}
 
 	if err := tx.Commit(); err != nil {

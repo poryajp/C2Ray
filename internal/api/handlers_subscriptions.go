@@ -88,12 +88,15 @@ func (s *Server) handleSubscriptionRefresh(w http.ResponseWriter, r *http.Reques
 	}
 
 	socksPort := s.currentSocksPort(r.Context())
-	client := updater.HTTPClient(sub.UseProxy && s.proc.Status().Running, socksPort, 45*time.Second)
+	client := updater.HTTPClient(sub.UseProxy && s.isProxyRunning(), socksPort, 45*time.Second)
 
 	res, err := subscription.Fetch(r.Context(), sub, client)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
+	}
+	if appSettings, err := s.settings.GetAll(r.Context()); err == nil {
+		applyDefaultHysteriaCore(res.Profiles, "", appSettings.Core.HysteriaDefaultCore)
 	}
 
 	added, updated, removed, err := s.profiles.SyncSubscriptionProfiles(r.Context(), sub.ID, res.Profiles)

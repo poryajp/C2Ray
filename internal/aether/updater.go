@@ -56,6 +56,23 @@ func BinaryName() string {
 	return "aether"
 }
 
+func psiphonBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "psiphon-tunnel-core.exe"
+	}
+	return "psiphon-tunnel-core"
+}
+
+func isTargetPsiphonBinary(base, targetBin string) bool {
+	if strings.EqualFold(base, targetBin) {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(base, "psiphon.exe")
+	}
+	return strings.EqualFold(base, "psiphon")
+}
+
 var (
 	aetherVerRe = regexp.MustCompile(`(?i)\bv?(\d+\.\d+\.\d+(?:[-+][0-9a-zA-Z.-]+)?)\b`)
 	sha256HexRe = regexp.MustCompile(`(?i)\b([a-f0-9]{64})\b`)
@@ -214,7 +231,7 @@ func ParseChecksumFile(content, assetName string) (string, error) {
 	return "", errors.New("sha256 checksum not found")
 }
 
-// Install downloads, SHA-256 verifies, extracts ONLY the aether binary (skipping Tor/Psiphon pt/), and installs it atomically.
+// Install downloads, SHA-256 verifies, extracts aether and pt/psiphon-tunnel-core (skipping Tor/lyrebird), and installs them atomically.
 func Install(ctx context.Context, opts updater.InstallOptions) (*updater.InstalledCoreInfo, error) {
 	emit := func(p updater.DownloadProgress) {
 		if opts.OnProgress != nil {
@@ -391,8 +408,12 @@ func installFromArchiveOrRaw(ctx context.Context, r io.Reader, filename, binDir,
 	}
 
 	binName := BinaryName()
+	psiBinName := psiphonBinaryName()
 	stagedPath := filepath.Join(tmpDir, fmt.Sprintf("%s.staged-%d", binName, time.Now().UnixNano()))
 	defer os.Remove(stagedPath)
+	stagedPsiphonPath := filepath.Join(tmpDir, fmt.Sprintf("%s.staged-%d", psiBinName, time.Now().UnixNano()))
+	defer os.Remove(stagedPsiphonPath)
+	extractedPsiphon := false
 
 	lower := strings.ToLower(strings.TrimSpace(filename))
 	switch {
@@ -402,11 +423,15 @@ func installFromArchiveOrRaw(ctx context.Context, r io.Reader, filename, binDir,
 		if err := copyToFile(tmpZip, r); err != nil {
 			return nil, err
 		}
-		if err := extractBinaryFromZip(tmpZip, binName, stagedPath); err != nil {
+		var err error
+		extractedPsiphon, err = extractBinariesFromZip(tmpZip, binName, stagedPath, psiBinName, stagedPsiphonPath)
+		if err != nil {
 			return nil, err
 		}
 	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
-		if err := extractBinaryFromTarGz(r, binName, stagedPath); err != nil {
+		var err error
+		extractedPsiphon, err = extractBinariesFromTarGz(r, binName, stagedPath, psiBinName, stagedPsiphonPath)
+		if err != nil {
 			return nil, err
 		}
 	default:
@@ -417,6 +442,11 @@ func installFromArchiveOrRaw(ctx context.Context, r io.Reader, filename, binDir,
 
 	if err := os.Chmod(stagedPath, 0o755); err != nil && runtime.GOOS != "windows" {
 		return nil, err
+	}
+	if extractedPsiphon {
+		if err := os.Chmod(stagedPsiphonPath, 0o755); err != nil && runtime.GOOS != "windows" {
+			return nil, err
+		}
 	}
 
 	version := "uploaded"
@@ -438,6 +468,12 @@ func installFromArchiveOrRaw(ctx context.Context, r io.Reader, filename, binDir,
 	if err := atomicSwapFile(stagedPath, destPath); err != nil {
 		return nil, err
 	}
+	if extractedPsiphon {
+		psiDest := filepath.Join(binDir, psiBinName)
+		if err := atomicSwapFile(stagedPsiphonPath, psiDest); err != nil {
+			return nil, err
+		}
+	}
 
 	return &updater.InstalledCoreInfo{
 		Installed: true,
@@ -446,62 +482,99 @@ func installFromArchiveOrRaw(ctx context.Context, r io.Reader, filename, binDir,
 	}, nil
 }
 
-func extractBinaryFromZip(zipPath, targetBin, destPath string) error {
+func extractBinariesFromZip(zipPath, targetBin, destPath, psiphonBin, psiphonDestPath string) (bool, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return fmt.Errorf("open zip: %w", err)
+		return false, fmt.Errorf("open zip: %w", err)
 	}
 	defer zr.Close()
 
+	foundMain := false
+	foundPsiphon := false
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		norm := filepath.ToSlash(f.Name)
-		if strings.HasPrefix(strings.ToLower(norm), "pt/") || strings.Contains(strings.ToLower(norm), "/pt/") {
-			continue
-		}
+		low := strings.ToLower(norm)
+		inPT := strings.HasPrefix(low, "pt/") || strings.Contains(low, "/pt/")
 		base := filepath.Base(norm)
-		if strings.EqualFold(base, targetBin) {
+
+		switch {
+		case !inPT && strings.EqualFold(base, targetBin):
 			rc, err := f.Open()
 			if err != nil {
-				return err
+				return false, err
 			}
-			defer rc.Close()
-			return copyToFile(destPath, rc)
+			err = copyToFile(destPath, rc)
+			_ = rc.Close()
+			if err != nil {
+				return false, err
+			}
+			foundMain = true
+		case isTargetPsiphonBinary(base, psiphonBin):
+			// Extract psiphon-tunnel-core (typically inside pt/), while strictly skipping Tor (lyrebird).
+			rc, err := f.Open()
+			if err != nil {
+				return false, err
+			}
+			err = copyToFile(psiphonDestPath, rc)
+			_ = rc.Close()
+			if err != nil {
+				return false, err
+			}
+			foundPsiphon = true
 		}
 	}
-	return fmt.Errorf("binary %q not found in zip archive", targetBin)
+	if !foundMain {
+		return false, fmt.Errorf("binary %q not found in zip archive", targetBin)
+	}
+	return foundPsiphon, nil
 }
 
-func extractBinaryFromTarGz(r io.Reader, targetBin, destPath string) error {
+func extractBinariesFromTarGz(r io.Reader, targetBin, destPath, psiphonBin, psiphonDestPath string) (bool, error) {
 	gzr, err := gzip.NewReader(r)
 	if err != nil {
-		return fmt.Errorf("open gzip stream: %w", err)
+		return false, fmt.Errorf("open gzip stream: %w", err)
 	}
 	defer gzr.Close()
 
 	tr := tar.NewReader(gzr)
+	foundMain := false
+	foundPsiphon := false
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("read tar stream: %w", err)
+			return false, fmt.Errorf("read tar stream: %w", err)
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		norm := filepath.ToSlash(hdr.Name)
-		if strings.HasPrefix(strings.ToLower(norm), "pt/") || strings.Contains(strings.ToLower(norm), "/pt/") {
-			continue
-		}
-		if strings.EqualFold(filepath.Base(norm), targetBin) {
-			return copyToFile(destPath, tr)
+		low := strings.ToLower(norm)
+		inPT := strings.HasPrefix(low, "pt/") || strings.Contains(low, "/pt/")
+		base := filepath.Base(norm)
+
+		switch {
+		case !inPT && strings.EqualFold(base, targetBin):
+			if err := copyToFile(destPath, tr); err != nil {
+				return false, err
+			}
+			foundMain = true
+		case isTargetPsiphonBinary(base, psiphonBin):
+			if err := copyToFile(psiphonDestPath, tr); err != nil {
+				return false, err
+			}
+			foundPsiphon = true
 		}
 	}
-	return fmt.Errorf("binary %q not found in tar.gz archive", targetBin)
+	if !foundMain {
+		return false, fmt.Errorf("binary %q not found in tar.gz archive", targetBin)
+	}
+	return foundPsiphon, nil
 }
 
 func copyToFile(dst string, r io.Reader) error {

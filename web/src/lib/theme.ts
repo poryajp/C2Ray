@@ -26,12 +26,26 @@ function readStoredPreference(): ThemePreference {
   return "system";
 }
 
-function syncMetaTag(pref: ThemePreference): void {
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) {
-    meta.setAttribute("content", pref === "system" ? "light dark" : pref);
+function applyDarkClass(pref: ThemePreference): void {
+  if (typeof document === "undefined") {
+    return;
   }
+  const resolved = resolveTheme(pref, getSystemTheme());
+  document.documentElement.classList.toggle("dark", resolved === "dark");
 }
+
+function syncMetaTag(pref: ThemePreference): void {
+  if (typeof document !== "undefined") {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", pref === "system" ? "light dark" : pref);
+    }
+  }
+  applyDarkClass(pref);
+}
+
+// Ensure .dark class matches stored/system preference on module initialization.
+syncMetaTag(readStoredPreference());
 
 export function resolveTheme(
   pref: ThemePreference,
@@ -89,6 +103,7 @@ export function useTheme() {
     const handleMediaChange = () => {
       // Do NOT remove stored preference when OS theme changes to match it.
       setSystemTheme(mql.matches ? "dark" : "light");
+      applyDarkClass(readStoredPreference());
     };
 
     const handleSync = () => {

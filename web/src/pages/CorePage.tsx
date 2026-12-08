@@ -1,11 +1,14 @@
 import {
   Activity,
+  AlertTriangle,
   ArrowDownToLine,
   BarChart3,
   Cpu,
+  Flame,
   Globe2,
   KeyRound,
   Play,
+  Radar,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -15,6 +18,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { FirefoxAccountManager } from "../components/FirefoxAccountManager";
 import { CountryFlag, FlagText } from "../components/FlagText";
 import { formatBytesPerSec } from "../components/StatusDock";
 import { useToast } from "../components/Toast";
@@ -24,9 +28,15 @@ import type {
   AetherKeyStatus,
   AetherStatus,
   CoreStatus,
+  DNSTunnelEngineId,
+  DNSTunnelStatus,
   DailyTraffic,
   DownloadProgress,
+  FirefoxVPNConnectionTestResult,
+  FirefoxVPNStatus,
   GeoStatus,
+  HysteriaStatus,
+  PsiphonStatus,
   ReleaseInfo,
   TrafficSample,
 } from "../lib/types";
@@ -34,6 +44,9 @@ import type {
 interface CorePageProps {
   coreStatus: CoreStatus | null;
   aetherStatus: AetherStatus | null;
+  psiphonStatus: PsiphonStatus | null;
+  hysteriaStatus: HysteriaStatus | null;
+  firefoxvpnStatus: FirefoxVPNStatus | null;
   geoStatus: GeoStatus | null;
   geoSource: string;
   trafficHistory: TrafficSample[];
@@ -41,9 +54,18 @@ interface CorePageProps {
   coreSpeedHistory: number[];
   aetherProgress: DownloadProgress | null;
   aetherSpeedHistory: number[];
+  hysteriaProgress: DownloadProgress | null;
+  hysteriaSpeedHistory: number[];
+  dnstunnelStatus: DNSTunnelStatus | null;
+  dnstunnelProgress: Record<string, DownloadProgress | null>;
+  dnstunnelSpeedHistory: Record<string, number[]>;
+  firefoxvpnProgress: DownloadProgress | null;
+  firefoxvpnSpeedHistory: number[];
   geoProgress: DownloadProgress | null;
   geoSpeedHistory: number[];
   onRefreshStatus: () => void;
+  onFirefoxVPNStatusChange?: (status: FirefoxVPNStatus) => void;
+  onOpenDNSScanner: (opts?: { tab?: "pools" | "scanner"; targetProfileId?: number }) => void;
 }
 
 function DownloadProgressPanel({
@@ -55,7 +77,7 @@ function DownloadProgressPanel({
   progress: DownloadProgress | null;
   speedHistory: number[];
   active: boolean;
-  variant: "core" | "geo" | "aether";
+  variant: "core" | "geo" | "aether" | "psiphon" | "hysteria" | "dnstunnel" | "firefoxvpn";
 }) {
   const { t } = useI18n();
   if (!progress && !active) return null;
@@ -76,8 +98,14 @@ function DownloadProgressPanel({
         : variant === "geo"
           ? "bg-emerald-500/12 text-[var(--status-success)]"
           : variant === "aether"
-            ? "bg-violet-500/15 text-violet-400"
-            : "bg-cyan-500/12 text-[var(--brand-primary)]";
+            ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
+            : variant === "hysteria"
+              ? "bg-amber-500/18 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+              : variant === "firefoxvpn"
+                ? "bg-orange-500/15 text-orange-700 dark:text-orange-300"
+                : variant === "dnstunnel" || variant === "psiphon"
+                  ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                  : "bg-cyan-500/12 text-[var(--brand-primary)]";
 
   const maxSpeed = Math.max(1024, ...speedHistory);
   const speedPath =
@@ -95,7 +123,13 @@ function DownloadProgressPanel({
       ? "var(--status-success)"
       : variant === "aether"
         ? "#a78bfa"
-        : "var(--brand-primary)";
+        : variant === "hysteria"
+          ? "#f59e0b"
+          : variant === "firefoxvpn"
+            ? "#f97316"
+            : variant === "dnstunnel" || variant === "psiphon"
+              ? "#38bdf8"
+              : "var(--brand-primary)";
 
   return (
     <motion.div
@@ -127,7 +161,15 @@ function DownloadProgressPanel({
             ? "GeoIP and GeoSite download progress"
             : variant === "aether"
               ? "Aether core download progress"
-              : "Xray-core download progress"
+              : variant === "hysteria"
+                ? "Hysteria 2 core download progress"
+                : variant === "firefoxvpn"
+                  ? "Firefox VPN core download progress"
+                  : variant === "dnstunnel"
+                    ? "DNS tunnel engine download progress"
+                    : variant === "psiphon"
+                      ? "Psiphon core download progress"
+                      : "Xray-core download progress"
         }
         value={indeterminate ? undefined : pct}
         max={100}
@@ -214,6 +256,9 @@ function formatBytes(bytes: number): string {
 export function CorePage({
   coreStatus,
   aetherStatus,
+  psiphonStatus,
+  hysteriaStatus,
+  firefoxvpnStatus,
   geoStatus,
   geoSource,
   trafficHistory,
@@ -221,9 +266,18 @@ export function CorePage({
   coreSpeedHistory,
   aetherProgress,
   aetherSpeedHistory,
+  hysteriaProgress,
+  hysteriaSpeedHistory,
+  dnstunnelStatus,
+  dnstunnelProgress,
+  dnstunnelSpeedHistory,
+  firefoxvpnProgress,
+  firefoxvpnSpeedHistory,
   geoProgress,
   geoSpeedHistory,
   onRefreshStatus,
+  onFirefoxVPNStatusChange,
+  onOpenDNSScanner,
 }: CorePageProps) {
   const { pushToast } = useToast();
   const { t } = useI18n();
@@ -257,6 +311,202 @@ export function CorePage({
   const [regECHDNS, setRegECHDNS] = useState("");
   const [regECHDomain, setRegECHDomain] = useState("");
   const [registeringKeys, setRegisteringKeys] = useState(false);
+
+  // Hysteria 2 core updater state
+  const [hyReleases, setHyReleases] = useState<ReleaseInfo[]>([]);
+  const [hyVer, setHyVer] = useState("latest");
+  const [loadingHyReleases, setLoadingHyReleases] = useState(false);
+  const [installingHy, setInstallingHy] = useState(false);
+  const [stoppingHy, setStoppingHy] = useState(false);
+  const [stoppingPsi, setStoppingPsi] = useState(false);
+
+  // DNS Tunnel engines updater state
+  const [dnsReleases, setDnsReleases] = useState<Record<string, ReleaseInfo[]>>({});
+  const [dnsSelectedVer, setDnsSelectedVer] = useState<Record<string, string>>({
+    cottendns: "latest",
+    masterdns: "latest",
+    stormdns: "latest",
+  });
+  const [dnsLoadingReleases, setDnsLoadingReleases] = useState<Record<string, boolean>>({});
+  const [dnsInstalling, setDnsInstalling] = useState<Record<string, boolean>>({});
+  const [stoppingDNS, setStoppingDNS] = useState(false);
+
+  // Firefox VPN core state
+  const [ffReleases, setFFReleases] = useState<ReleaseInfo[]>([]);
+  const [ffVer, setFFVer] = useState("latest");
+  const [loadingFFReleases, setLoadingFFReleases] = useState(false);
+  const [installingFF, setInstallingFF] = useState(false);
+  const [stoppingFF, setStoppingFF] = useState(false);
+  const [testingFF, setTestingFF] = useState(false);
+  const [ffConnTest, setFFConnTest] = useState<FirefoxVPNConnectionTestResult | null>(null);
+
+  async function fetchFirefoxVPNReleases(proxyFlag = useProxy) {
+    setLoadingFFReleases(true);
+    try {
+      const res = await api.getFirefoxVPNReleases(proxyFlag);
+      setFFReleases(res.releases || []);
+      if (res.releases?.length) {
+        setFFVer(res.releases[0].tag_name);
+      }
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setLoadingFFReleases(false);
+    }
+  }
+
+  async function handleInstallFirefoxVPN() {
+    setInstallingFF(true);
+    try {
+      const res = await api.installFirefoxVPN({
+        version: ffVer,
+        use_proxy: useProxy,
+        mirror_url: mirrorURL.trim(),
+      });
+      if (res.firefoxvpn) onFirefoxVPNStatusChange?.(res.firefoxvpn);
+      pushToast(
+        t("firefoxvpn.toastInstalled", { version: res.core.version }),
+        "success",
+      );
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingFF(false);
+    }
+  }
+
+  async function handleUploadFirefoxVPN(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setInstallingFF(true);
+    try {
+      const res = await api.uploadFirefoxVPN(file);
+      if (res.firefoxvpn) onFirefoxVPNStatusChange?.(res.firefoxvpn);
+      pushToast(
+        t("firefoxvpn.toastUploaded", { version: res.core.version }),
+        "success",
+      );
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingFF(false);
+    }
+  }
+
+  async function handleStopFirefoxVPN() {
+    setStoppingFF(true);
+    try {
+      const res = await api.stopFirefoxVPN();
+      if (res.firefoxvpn) onFirefoxVPNStatusChange?.(res.firefoxvpn);
+      pushToast(t("firefoxvpn.toastStopped"), "info");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setStoppingFF(false);
+    }
+  }
+
+  async function handleTestFirefoxVPNConnection() {
+    setTestingFF(true);
+    try {
+      const res = await api.testFirefoxVPNConnection();
+      setFFConnTest(res);
+      if (res.ok) {
+        pushToast(
+          t("firefoxvpn.connTestPass", { ms: res.total_ms }),
+          "success",
+        );
+      } else {
+        pushToast(res.error || t("firefoxvpn.connTestFailed"), "error");
+      }
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setTestingFF(false);
+    }
+  }
+
+  async function fetchDNSTunnelReleases(engine: DNSTunnelEngineId, proxyFlag = useProxy) {
+    setDnsLoadingReleases((prev) => ({ ...prev, [engine]: true }));
+    try {
+      const res = await api.getDNSTunnelReleases(engine, proxyFlag);
+      setDnsReleases((prev) => ({ ...prev, [engine]: res.releases || [] }));
+      if (res.releases?.length) {
+        setDnsSelectedVer((prev) => ({ ...prev, [engine]: res.releases[0].tag_name }));
+      }
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setDnsLoadingReleases((prev) => ({ ...prev, [engine]: false }));
+    }
+  }
+
+  async function handleInstallDNSTunnel(engine: DNSTunnelEngineId) {
+    setDnsInstalling((prev) => ({ ...prev, [engine]: true }));
+    try {
+      const res = await api.installDNSTunnel({
+        engine,
+        version: dnsSelectedVer[engine] || "latest",
+        use_proxy: useProxy,
+        mirror_url: mirrorURL.trim(),
+      });
+      pushToast(t("core.dnsInstalled", { engine, version: res.core.version }), "success");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setDnsInstalling((prev) => ({ ...prev, [engine]: false }));
+    }
+  }
+
+  async function handleUploadDNSTunnel(engine: DNSTunnelEngineId, e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setDnsInstalling((prev) => ({ ...prev, [engine]: true }));
+    try {
+      const res = await api.uploadDNSTunnel(engine, file);
+      pushToast(t("core.dnsInstalled", { engine, version: res.core.version }), "success");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setDnsInstalling((prev) => ({ ...prev, [engine]: false }));
+    }
+  }
+
+  async function handleStopDNSTunnel() {
+    setStoppingDNS(true);
+    try {
+      await api.stopDNSTunnel();
+      pushToast(t("core.dnsStopped"), "info");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setStoppingDNS(false);
+    }
+  }
+
+  async function fetchHysteriaReleases(proxyFlag = useProxy) {
+    setLoadingHyReleases(true);
+    try {
+      const res = await api.getHysteriaReleases(proxyFlag);
+      setHyReleases(res.releases || []);
+      if (res.releases?.length) {
+        setHyVer(res.releases[0].tag_name);
+      }
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setLoadingHyReleases(false);
+    }
+  }
 
   async function fetchAetherReleases(proxyFlag = useProxy) {
     setLoadingAetherReleases(true);
@@ -300,6 +550,8 @@ export function CorePage({
   useEffect(() => {
     void fetchReleases(false);
     void fetchAetherReleases(false);
+    void fetchHysteriaReleases(false);
+    void fetchFirefoxVPNReleases(false);
     void fetchAetherKeys();
     void api
       .getDailyTraffic(14)
@@ -357,6 +609,71 @@ export function CorePage({
       pushToast((err as Error).message, "error");
     } finally {
       setStoppingAether(false);
+    }
+  }
+
+  async function handleInstallHysteria() {
+    setInstallingHy(true);
+    try {
+      const res = await api.installHysteria({
+        version: hyVer,
+        use_proxy: useProxy,
+        mirror_url: mirrorURL.trim(),
+      });
+      pushToast(
+        t("core.toastInstalledHysteria", { version: res.core.version }),
+        "success",
+      );
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingHy(false);
+    }
+  }
+
+  async function handleUploadHysteria(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setInstallingHy(true);
+    try {
+      const res = await api.uploadHysteria(file);
+      pushToast(
+        t("core.toastUploadedHysteria", { version: res.core.version }),
+        "success",
+      );
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setInstallingHy(false);
+    }
+  }
+
+  async function handleStopHysteria() {
+    setStoppingHy(true);
+    try {
+      await api.stopHysteria();
+      pushToast(t("core.toastStoppedHysteria"), "info");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setStoppingHy(false);
+    }
+  }
+
+  async function handleStopPsiphon() {
+    setStoppingPsi(true);
+    try {
+      await api.stopPsiphon();
+      pushToast(t("core.toastStoppedPsiphon"), "info");
+      onRefreshStatus();
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setStoppingPsi(false);
     }
   }
 
@@ -893,7 +1210,7 @@ export function CorePage({
             <div
               className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
                 aetherStatus?.running
-                  ? "bg-violet-500/18 text-violet-400 ring-violet-500/35"
+                  ? "bg-violet-500/18 text-violet-700 ring-violet-500/35 dark:text-violet-400"
                   : "bg-indigo-500/12 text-[var(--brand-secondary)] ring-indigo-500/25"
               }`}
             >
@@ -916,7 +1233,7 @@ export function CorePage({
                     : t("common.idle")}
                 </span>
                 {aetherStatus?.running && aetherStatus.protocol && (
-                  <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-violet-400">
+                  <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-violet-700 dark:text-violet-300">
                     {aetherStatus.protocol}
                   </span>
                 )}
@@ -998,6 +1315,134 @@ export function CorePage({
           </div>
         )}
 
+        {/* Bundled Psiphon (psiphon-tunnel-core) runtime status inside Aether */}
+        <div className="space-y-3 rounded-2xl border border-sky-500/25 bg-sky-500/5 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/25 dark:text-sky-400">
+                <Globe2 className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {t("core.psiphonBundledTitle")}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      psiphonStatus?.running
+                        ? "bg-emerald-500/15 text-[var(--status-success)]"
+                        : psiphonStatus?.installed
+                          ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                          : "bg-slate-500/15 text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {psiphonStatus?.running
+                      ? psiphonStatus.stage || t("common.running")
+                      : psiphonStatus?.installed
+                        ? t("common.ready")
+                        : t("common.missing")}
+                  </span>
+                  {psiphonStatus?.running && psiphonStatus.mode && (
+                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">
+                      {psiphonStatus.mode}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  {psiphonStatus?.installed ? (
+                    <>
+                      {t("core.installedVer", { version: psiphonStatus.version })}
+                      {psiphonStatus.running
+                        ? ` · PID ${psiphonStatus.pid} · SOCKS5 :${psiphonStatus.listen_port || 1821}`
+                        : t("core.psiphonReady")}
+                    </>
+                  ) : (
+                    t("core.psiphonBundledDesc")
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {psiphonStatus?.running && (
+              <button
+                type="button"
+                disabled={stoppingPsi}
+                onClick={() => void handleStopPsiphon()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+              >
+                <Square className="h-3 w-3" />
+                {stoppingPsi ? t("core.stopping") : t("core.stopPsiphon")}
+              </button>
+            )}
+          </div>
+
+          {psiphonStatus?.running && (
+            <div className="space-y-2.5 pt-1">
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
+                  <div className="text-[10px] font-medium text-[var(--text-muted)]">
+                    {t("core.activeProfile")}
+                  </div>
+                  <div className="mt-0.5 truncate font-semibold text-[var(--text-primary)]">
+                    {psiphonStatus.active_remark ? (
+                      <FlagText text={psiphonStatus.active_remark} />
+                    ) : (
+                      "—"
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
+                  <div className="text-[10px] font-medium text-[var(--text-muted)]">
+                    {t("core.psiphonServer")}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono font-semibold text-[var(--text-primary)]">
+                    {psiphonStatus.connected_server || "—"}
+                    {psiphonStatus.tunnel_protocol ? ` (${psiphonStatus.tunnel_protocol})` : ""}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-2.5">
+                  <div className="text-[10px] font-medium text-[var(--text-muted)]">
+                    {t("core.psiphonRegion")}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                    {psiphonStatus.egress_region ? (
+                      <>
+                        <CountryFlag code={psiphonStatus.egress_region} />
+                        <span>{psiphonStatus.egress_region}</span>
+                      </>
+                    ) : (
+                      <span>{t("common.auto")}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {(psiphonStatus.available_regions?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3 py-2">
+                  <span className="mr-1 text-[10px] font-medium text-[var(--text-muted)]">
+                    {t("psi.liveRegions")}:
+                  </span>
+                  {psiphonStatus.available_regions!.map((cc) => (
+                    <span
+                      key={cc}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)]"
+                    >
+                      <CountryFlag code={cc} className="h-2.5 w-3.5" />
+                      <span>{cc}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {psiphonStatus?.last_error && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-[var(--status-danger)]">
+              {psiphonStatus.last_error}
+            </div>
+          )}
+        </div>
+
         <div className="grid gap-5 lg:grid-cols-2">
           {/* Aether Binary Updater */}
           <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
@@ -1067,7 +1512,7 @@ export function CorePage({
               </button>
 
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-violet-500/40">
-                <Upload className="h-4 w-4 text-violet-400" />
+                <Upload className="h-4 w-4 text-violet-600 dark:text-violet-400" />
                 <span>{t("core.uploadAether")}</span>
                 <input
                   type="file"
@@ -1083,7 +1528,7 @@ export function CorePage({
           <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-violet-400" />
+                <KeyRound className="h-4 w-4 text-violet-600 dark:text-violet-400" />
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                     {t("core.warpKeysTitle")}
@@ -1314,6 +1759,691 @@ export function CorePage({
                   : t("core.registerKeysBtn")}
               </button>
             </form>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* Hysteria 2 Core (Standalone / Bridge) Runtime + Updater */}
+      <motion.section
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="glass-elevated space-y-5 rounded-3xl p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div
+              className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
+                hysteriaStatus?.running
+                  ? "bg-amber-500/18 text-amber-700 ring-amber-500/35 dark:text-amber-400"
+                  : "bg-amber-500/12 text-amber-700 ring-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/20"
+              }`}
+            >
+              <Cpu className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                  {t("core.hysteriaTitle")}
+                </h2>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                    hysteriaStatus?.running
+                      ? "bg-emerald-500/15 text-[var(--status-success)]"
+                      : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {hysteriaStatus?.running
+                    ? hysteriaStatus.stage || t("common.running")
+                    : t("common.idle")}
+                </span>
+                {hysteriaStatus?.running && hysteriaStatus.mode && (
+                  <span className="rounded-full bg-amber-500/18 px-2.5 py-0.5 text-[11px] font-bold uppercase text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                    {hysteriaStatus.mode}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                {hysteriaStatus?.installed ? (
+                  <>
+                    {t("core.installedVer", { version: hysteriaStatus.version })}
+                    {hysteriaStatus.running
+                      ? ` · PID ${hysteriaStatus.pid} · SOCKS5 :${hysteriaStatus.listen_port || 1829}`
+                      : t("core.hysteriaReady")}
+                  </>
+                ) : (
+                  t("core.hysteriaNotInstalled")
+                )}
+              </p>
+            </div>
+          </div>
+
+          {hysteriaStatus?.running && (
+            <button
+              type="button"
+              disabled={stoppingHy}
+              onClick={() => void handleStopHysteria()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+            >
+              <Square className="h-3.5 w-3.5" />
+              {stoppingHy ? t("core.stopping") : t("core.stopHysteria")}
+            </button>
+          )}
+        </div>
+
+        {hysteriaStatus?.running && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("core.activeProfile")}
+              </div>
+              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                {hysteriaStatus.active_remark ? (
+                  <FlagText text={hysteriaStatus.active_remark} />
+                ) : (
+                  "—"
+                )}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("core.hysteriaServer")}
+              </div>
+              <div className="mt-1 truncate font-mono font-semibold text-[var(--text-primary)]">
+                {hysteriaStatus.server || "—"}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("core.hysteriaUdp")}
+              </div>
+              <div className="mt-1 font-semibold text-[var(--text-primary)]">
+                {hysteriaStatus.udp_enabled ? t("common.enabled") : "—"}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {hysteriaStatus?.last_error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+            {hysteriaStatus.last_error}
+          </div>
+        )}
+
+        <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                {t("core.updateInstallHysteria")}
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t("core.hysteriaReleaseDesc")}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={loadingHyReleases}
+              onClick={() => void fetchHysteriaReleases(useProxy)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loadingHyReleases ? "animate-spin" : ""}`}
+              />
+              {t("common.refresh")}
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              {t("core.hysteriaReleaseVersion")}
+              <select
+                value={hyVer}
+                onChange={(e) => setHyVer(e.target.value)}
+                className="c2ray-input mt-1.5"
+              >
+                <option value="latest">{t("core.latestStable")}</option>
+                {hyReleases.map((r) => (
+                  <option key={r.tag_name} value={r.tag_name}>
+                    {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                    {formatBytes(r.asset_size)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {t("core.aetherReuseMirror")}
+            </p>
+          </div>
+
+          <DownloadProgressPanel
+            progress={hysteriaProgress}
+            speedHistory={hysteriaSpeedHistory}
+            active={installingHy}
+            variant="hysteria"
+          />
+
+          <div className="flex flex-wrap gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={installingHy}
+              onClick={() => void handleInstallHysteria()}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
+            >
+              <ArrowDownToLine className="h-4 w-4" />
+              {installingHy
+                ? t("core.installing")
+                : t("core.downloadInstallHysteria")}
+            </button>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-amber-500/40">
+              <Upload className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+              <span>{t("core.uploadHysteria")}</span>
+              <input
+                type="file"
+                accept=".zip,.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                onChange={handleUploadHysteria}
+                className="sr-only"
+              />
+            </label>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* DNS Tunnel Engines */}
+      <motion.section
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.25 }}
+        className="glass-surface space-y-4 rounded-2xl p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              {t("core.dnsEnginesTitle")}
+            </h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              {t("core.dnsEnginesDesc")}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenDNSScanner({ tab: "scanner" })}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/12 px-3 py-1.5 text-xs font-semibold text-sky-700 transition-colors hover:bg-sky-500/20 dark:border-sky-500/35 dark:bg-sky-500/10 dark:text-sky-400"
+            >
+              <Radar className="h-3.5 w-3.5" />
+              {t("dnsScanner.toolbarBtn")}
+            </button>
+            {dnstunnelStatus?.running && (
+              <button
+                type="button"
+                disabled={stoppingDNS}
+                onClick={() => void handleStopDNSTunnel()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/12 px-3 py-1.5 text-xs font-semibold text-[var(--status-danger)] hover:bg-red-500/20"
+              >
+                <Square className="h-3.5 w-3.5" />
+                {t("core.stop")}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          {(
+            [
+              { id: "soar", name: "Soar", sub: t("core.dnsSoarSub"), native: true },
+              { id: "cottendns", name: "CottenDNS / CottenMax", sub: t("core.dnsCottenSub"), native: false },
+              { id: "masterdns", name: "MasterDNS", sub: t("core.dnsMasterSub"), native: false },
+              { id: "stormdns", name: "StormDNS", sub: t("core.dnsStormSub"), native: false },
+            ] as const
+          ).map((item) => {
+            const info = dnstunnelStatus?.engines?.[item.id];
+            const isActive = dnstunnelStatus?.running && dnstunnelStatus.active_engine === item.id;
+            const relList = dnsReleases[item.id] || [];
+            const isBusy = Boolean(dnsInstalling[item.id]);
+            const isLoadingRels = Boolean(dnsLoadingReleases[item.id]);
+            const prog = dnstunnelProgress[item.id] ?? null;
+            const spdHist = dnstunnelSpeedHistory[item.id] || [];
+
+            return (
+              <div
+                key={item.id}
+                className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        {item.name}
+                      </span>
+                      {item.native ? (
+                        <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">
+                          {t("core.dnsNativeBadge")}
+                        </span>
+                      ) : info?.installed ? (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--status-success)]">
+                          {info.version || t("core.installedVer", { version: "" })}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-500/18 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                          {t("core.notInstalled")}
+                        </span>
+                      )}
+                      {isActive && (
+                        <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--status-success)]">
+                          {t("core.running")} · {dnstunnelStatus?.readiness_pct ?? 0}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-xs text-[var(--text-muted)]">{item.sub}</p>
+                  {item.native && info?.version && (
+                    <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+                      {info.version}
+                    </p>
+                  )}
+                </div>
+
+                {!item.native && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`${item.name} release`}
+                        value={dnsSelectedVer[item.id] || "latest"}
+                        onChange={(e) =>
+                          setDnsSelectedVer((prev) => ({ ...prev, [item.id]: e.target.value }))
+                        }
+                        className="c2ray-select min-w-[140px] flex-1 text-xs"
+                      >
+                        <option value="latest">{t("core.latestRelease")}</option>
+                        {relList.map((r) => (
+                          <option key={r.tag_name} value={r.tag_name}>
+                            {r.tag_name} ({formatBytes(r.asset_size)})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isLoadingRels}
+                        onClick={() => void fetchDNSTunnelReleases(item.id, useProxy)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${isLoadingRels ? "animate-spin" : ""}`} />
+                        {t("common.refresh")}
+                      </button>
+                    </div>
+
+                    <DownloadProgressPanel
+                      progress={prog}
+                      speedHistory={spdHist}
+                      active={isBusy}
+                      variant="dnstunnel"
+                    />
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleInstallDNSTunnel(item.id)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-cyan-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
+                      >
+                        <ArrowDownToLine className="h-3.5 w-3.5" />
+                        {isBusy ? t("core.installing") : t("core.installOrUpdate")}
+                      </button>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-sky-500/40">
+                        <Upload className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                        <span>{t("core.uploadBinary")}</span>
+                        <input
+                          type="file"
+                          accept=".zip,.tar.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                          onChange={(e) => void handleUploadDNSTunnel(item.id, e)}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </motion.section>
+
+      {/* Firefox VPN (arman-vpn-core) Runtime + Updater + Accounts */}
+      <motion.section
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="glass-elevated space-y-5 rounded-3xl p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div
+              className={`flex h-12 w-12 items-center justify-center rounded-2xl ring-1 ${
+                firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only
+                  ? "bg-orange-500/18 text-orange-700 ring-orange-500/35 dark:text-orange-400"
+                  : "bg-orange-500/12 text-orange-700 ring-orange-500/25 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20"
+              }`}
+            >
+              <Flame className="h-6 w-6" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                  {t("firefoxvpn.coreTitle")}
+                </h2>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+                    firefoxvpnStatus?.running && !firefoxvpnStatus?.daemon_only
+                      ? firefoxvpnStatus.phase === "error"
+                        ? "bg-red-500/15 text-[var(--status-danger)]"
+                        : firefoxvpnStatus.sleeping || firefoxvpnStatus.phase === "idle"
+                          ? "bg-amber-500/18 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                          : "bg-emerald-500/15 text-[var(--status-success)]"
+                      : firefoxvpnStatus?.running && firefoxvpnStatus?.daemon_only
+                        ? "bg-cyan-500/15 text-[var(--brand-primary)]"
+                        : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {firefoxvpnStatus?.running
+                    ? firefoxvpnStatus.daemon_only
+                      ? t("firefoxvpn.phaseDaemonStandby")
+                      : firefoxvpnStatus.sleeping
+                        ? t("firefoxvpn.phaseSleeping")
+                        : firefoxvpnStatus.phase || t("common.running")
+                    : t("common.idle")}
+                </span>
+                {firefoxvpnStatus?.warp_active && (
+                  <span className="rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase text-violet-700 dark:text-violet-300">
+                    {firefoxvpnStatus.warp_only ? "WARP Only" : "WARP"}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                {firefoxvpnStatus?.installed ? (
+                  <>
+                    {t("core.installedVer", { version: firefoxvpnStatus.version || "unknown" })}
+                    {firefoxvpnStatus.running
+                      ? ` · PID ${firefoxvpnStatus.pid} · SOCKS5 :${firefoxvpnStatus.listen_port || 1849} · API :${firefoxvpnStatus.api_port || 1850}`
+                      : ` · ${t("firefoxvpn.readyHint")}`}
+                  </>
+                ) : (
+                  t("firefoxvpn.notInstalledHint")
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {firefoxvpnStatus?.installed && (
+              <button
+                type="button"
+                disabled={testingFF}
+                onClick={() => void handleTestFirefoxVPNConnection()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-orange-500/40 bg-orange-500/12 px-3.5 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-500/20 disabled:opacity-50 dark:border-orange-500/35 dark:bg-orange-500/10 dark:text-orange-300"
+              >
+                <Activity className={`h-3.5 w-3.5 ${testingFF ? "animate-spin" : ""}`} />
+                {testingFF ? t("firefoxvpn.testingConnection") : t("firefoxvpn.testConnection")}
+              </button>
+            )}
+            {firefoxvpnStatus?.running && (
+              <button
+                type="button"
+                disabled={stoppingFF}
+                onClick={() => void handleStopFirefoxVPN()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-[var(--status-danger)] ring-1 ring-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
+              >
+                <Square className="h-3.5 w-3.5" />
+                {stoppingFF ? t("core.stopping") : t("firefoxvpn.stopCore")}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Runtime Grid */}
+        {firefoxvpnStatus?.running && (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("core.activeProfile")}
+              </div>
+              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                {firefoxvpnStatus.active_remark ? (
+                  <FlagText text={firefoxvpnStatus.active_remark} />
+                ) : (
+                  "—"
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("firefoxvpn.exitLocation")}
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 truncate font-semibold text-[var(--text-primary)]">
+                {firefoxvpnStatus.country_code && (
+                  <CountryFlag code={firefoxvpnStatus.country_code} />
+                )}
+                <span className="truncate">
+                  {firefoxvpnStatus.country_name || firefoxvpnStatus.selection_name || firefoxvpnStatus.selection || "—"}
+                  {firefoxvpnStatus.city_name ? ` · ${firefoxvpnStatus.city_name}` : ""}
+                </span>
+                {firefoxvpnStatus.transport && (
+                  <span className="rounded bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-orange-700 dark:text-orange-300">
+                    {firefoxvpnStatus.transport}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("firefoxvpn.activeAccount")}
+              </div>
+              <div className="mt-1 truncate font-semibold text-[var(--text-primary)]">
+                <bdi dir="ltr">{firefoxvpnStatus.active_account_email || "—"}</bdi>
+              </div>
+              <div className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                {firefoxvpnStatus.accounts_ready}/{firefoxvpnStatus.accounts_total} {t("firefoxvpn.accountsReadyShort")}
+                {!firefoxvpnStatus.active_account_unlimited &&
+                  typeof firefoxvpnStatus.active_account_used_pct === "number" &&
+                  firefoxvpnStatus.active_account_limit_bytes
+                  ? ` · ${firefoxvpnStatus.active_account_used_pct.toFixed(0)}%`
+                  : ""}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3.5 text-xs">
+              <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                {t("firefoxvpn.exitIPs")}
+              </div>
+              <div className="mt-1 truncate font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                {firefoxvpnStatus.exit_ipv4 || firefoxvpnStatus.exit_ipv6 || "—"}
+              </div>
+              {firefoxvpnStatus.exit_network && (
+                <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                  {firefoxvpnStatus.exit_network}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Warnings: Exit Mismatch, Errors, Refused Port Notices */}
+        {firefoxvpnStatus?.last_error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-[var(--status-danger)]">
+            {firefoxvpnStatus.last_error}
+          </div>
+        )}
+        {firefoxvpnStatus?.exit_mismatch && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              {t("firefoxvpn.exitMismatchWarn", {
+                chosen:
+                  firefoxvpnStatus.exit_mismatch.chosen_country_name ||
+                  firefoxvpnStatus.exit_mismatch.chosen_country_code,
+                actual:
+                  firefoxvpnStatus.exit_mismatch.exit_country_name ||
+                  firefoxvpnStatus.exit_mismatch.exit_country_code,
+              })}
+            </span>
+          </div>
+        )}
+        {(firefoxvpnStatus?.notices || []).map((notice, idx) => (
+          <div
+            key={`${notice.kind}-${idx}`}
+            className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-semibold">
+                {notice.kind} ({notice.count}×): {notice.detail}
+              </div>
+              {notice.hosts && notice.hosts.length > 0 && (
+                <div className="mt-0.5 truncate font-mono text-[11px] opacity-90">
+                  {notice.hosts.join(", ")}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {/* Connection Test Result */}
+        {(ffConnTest || firefoxvpnStatus?.last_test) && (() => {
+          const ct = ffConnTest || firefoxvpnStatus?.last_test;
+          if (!ct) return null;
+          return (
+            <div
+              className={`rounded-2xl border p-3.5 text-xs ${
+                ct.ok
+                  ? "border-emerald-500/30 bg-emerald-500/5"
+                  : "border-red-500/30 bg-red-500/5"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                  <span>{ct.ok ? t("firefoxvpn.connTestOK") : t("firefoxvpn.connTestFailed")}</span>
+                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                    {ct.target}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--text-primary)]">
+                  {t("firefoxvpn.connTestStages", {
+                    tunnel: ct.tunnel_ms,
+                    tls: ct.tls_ms,
+                    resp: ct.response_ms,
+                    total: ct.total_ms,
+                  })}
+                </span>
+              </div>
+              {ct.error && (
+                <div className="mt-1 text-red-700 dark:text-red-400">{ct.error}</div>
+              )}
+              {(ct.exit_ipv4 || ct.exit_ipv6 || ct.exit_country) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
+                  {ct.exit_country && (
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)]">
+                      <CountryFlag code={ct.exit_country} />
+                      {ct.exit_country}
+                      {ct.exit_city ? ` · ${ct.exit_city}` : ""}
+                    </span>
+                  )}
+                  {ct.exit_ipv4 && (
+                    <span className="font-mono">IPv4: {ct.exit_ipv4}</span>
+                  )}
+                  {ct.exit_ipv6 && (
+                    <span className="font-mono">IPv6: {ct.exit_ipv6}</span>
+                  )}
+                  {ct.exit_network && <span>{ct.exit_network}</span>}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Binary Updater & Upload */}
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                  {t("firefoxvpn.updateInstallTitle")}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {t("firefoxvpn.releaseDesc")}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingFFReleases}
+                onClick={() => void fetchFirefoxVPNReleases(useProxy)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingFFReleases ? "animate-spin" : ""}`}
+                />
+                {t("common.refresh")}
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                {t("firefoxvpn.releaseVersion")}
+                <select
+                  value={ffVer}
+                  onChange={(e) => setFFVer(e.target.value)}
+                  className="c2ray-input mt-1.5"
+                >
+                  <option value="latest">{t("core.latestStable")}</option>
+                  {ffReleases.map((r) => (
+                    <option key={r.tag_name} value={r.tag_name}>
+                      {r.tag_name} {r.prerelease ? t("core.prerelease") : ""} —{" "}
+                      {formatBytes(r.asset_size)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {t("core.aetherReuseMirror")}
+              </p>
+            </div>
+
+            <DownloadProgressPanel
+              progress={firefoxvpnProgress}
+              speedHistory={firefoxvpnSpeedHistory}
+              active={installingFF}
+              variant="firefoxvpn"
+            />
+
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={installingFF}
+                onClick={() => void handleInstallFirefoxVPN()}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-md disabled:opacity-60"
+              >
+                <ArrowDownToLine className="h-4 w-4" />
+                {installingFF ? t("core.installing") : t("core.installOrUpdate")}
+              </button>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-orange-500/40">
+                <Upload className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+                <span>{t("firefoxvpn.uploadArchive")}</span>
+                <input
+                  type="file"
+                  accept=".zip,.tar.gz,.tgz,.exe,application/zip,application/gzip,application/octet-stream"
+                  onChange={handleUploadFirefoxVPN}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Account & Backup Manager */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-5">
+            <FirefoxAccountManager
+              installed={Boolean(firefoxvpnStatus?.installed)}
+              onAccountsChanged={onRefreshStatus}
+            />
           </div>
         </div>
       </motion.section>

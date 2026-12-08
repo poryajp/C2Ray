@@ -1,6 +1,7 @@
 import { ShieldAlert, X } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DNSResolverScannerModal } from "./components/DNSResolverScannerModal";
 import { Sidebar } from "./components/Sidebar";
 import { StatusDock } from "./components/StatusDock";
 import { ToastProvider, useToast } from "./components/Toast";
@@ -15,13 +16,20 @@ import type {
   BootstrapResponse,
   ConnectionEntry,
   CoreStatus,
+  DNSTunnelScanEvent,
+  DNSTunnelStatus,
   DownloadProgress,
   FailoverEvent,
+  FirefoxVPNPingStreamEvent,
+  FirefoxVPNRelayStreamEvent,
+  FirefoxVPNStatus,
   GeoStatus,
   HealthResponse,
+  HysteriaStatus,
   LogEntry,
   NavSection,
   Profile,
+  PsiphonStatus,
   Subscription,
   TestJobStatus,
   TestProgressEvent,
@@ -62,6 +70,23 @@ function ControlPlane() {
   const [aetherProgress, setAetherProgress] = useState<DownloadProgress | null>(null);
   const [aetherSpeedHistory, setAetherSpeedHistory] = useState<number[]>([]);
   const [aetherScanEvent, setAetherScanEvent] = useState<AetherScanEvent | null>(null);
+  const [psiphonStatus, setPsiphonStatus] = useState<PsiphonStatus | null>(null);
+  const [hysteriaStatus, setHysteriaStatus] = useState<HysteriaStatus | null>(null);
+  const [hysteriaProgress, setHysteriaProgress] = useState<DownloadProgress | null>(null);
+  const [hysteriaSpeedHistory, setHysteriaSpeedHistory] = useState<number[]>([]);
+  const [dnstunnelStatus, setDNSTunnelStatus] = useState<DNSTunnelStatus | null>(null);
+  const [dnstunnelScanEvent, setDNSTunnelScanEvent] = useState<DNSTunnelScanEvent | null>(null);
+  const [dnsScannerOpen, setDnsScannerOpen] = useState(false);
+  const [dnsScannerTab, setDnsScannerTab] = useState<"pools" | "scanner">("scanner");
+  const [dnsScannerTargetID, setDnsScannerTargetID] = useState<number | undefined>(undefined);
+  const [dnsPoolsVersion, setDnsPoolsVersion] = useState(0);
+  const [dnstunnelProgress, setDNSTunnelProgress] = useState<Record<string, DownloadProgress | null>>({});
+  const [dnstunnelSpeedHistory, setDNSTunnelSpeedHistory] = useState<Record<string, number[]>>({});
+  const [firefoxvpnStatus, setFirefoxVPNStatus] = useState<FirefoxVPNStatus | null>(null);
+  const [firefoxvpnProgress, setFirefoxVPNProgress] = useState<DownloadProgress | null>(null);
+  const [firefoxvpnSpeedHistory, setFirefoxVPNSpeedHistory] = useState<number[]>([]);
+  const [firefoxvpnPingEvent, setFirefoxVPNPingEvent] = useState<FirefoxVPNPingStreamEvent | null>(null);
+  const [firefoxvpnRelayEvent, setFirefoxVPNRelayEvent] = useState<FirefoxVPNRelayStreamEvent | null>(null);
   const [geoProgress, setGeoProgress] = useState<DownloadProgress | null>(null);
   const [geoSpeedHistory, setGeoSpeedHistory] = useState<number[]>([]);
   const [apiOnline, setApiOnline] = useState(true);
@@ -96,6 +121,10 @@ function ControlPlane() {
       setBootstrap(boot);
       setCoreStatus(boot.core);
       if (boot.aether) setAetherStatus(boot.aether);
+      if (boot.psiphon) setPsiphonStatus(boot.psiphon);
+      if (boot.hysteria) setHysteriaStatus(boot.hysteria);
+      if (boot.dnstunnel) setDNSTunnelStatus(boot.dnstunnel);
+      if (boot.firefoxvpn) setFirefoxVPNStatus(boot.firefoxvpn);
       setGeoStatus(boot.geo);
       setProfiles(profRes.profiles || []);
       setSubscriptions(subRes.subscriptions || []);
@@ -132,6 +161,10 @@ function ControlPlane() {
       const res = await api.getCoreStatus();
       setCoreStatus(res.core);
       if (res.aether) setAetherStatus(res.aether);
+      if (res.psiphon) setPsiphonStatus(res.psiphon);
+      if (res.hysteria) setHysteriaStatus(res.hysteria);
+      if (res.dnstunnel) setDNSTunnelStatus(res.dnstunnel);
+      if (res.firefoxvpn) setFirefoxVPNStatus(res.firefoxvpn);
       setGeoStatus(res.geo);
     } catch {
       // ignore
@@ -244,6 +277,27 @@ function ControlPlane() {
     onAetherScan: useCallback((ev: AetherScanEvent) => {
       setAetherScanEvent(ev);
     }, []),
+    onPsiphonStatus: useCallback((status: PsiphonStatus) => {
+      setPsiphonStatus(status);
+    }, []),
+    onHysteriaStatus: useCallback((status: HysteriaStatus) => {
+      setHysteriaStatus(status);
+    }, []),
+    onDNSTunnelStatus: useCallback((status: DNSTunnelStatus) => {
+      setDNSTunnelStatus(status);
+    }, []),
+    onDNSTunnelScan: useCallback((ev: DNSTunnelScanEvent) => {
+      setDNSTunnelScanEvent(ev);
+    }, []),
+    onFirefoxVPNStatus: useCallback((status: FirefoxVPNStatus) => {
+      setFirefoxVPNStatus(status);
+    }, []),
+    onFirefoxVPNPing: useCallback((ev: FirefoxVPNPingStreamEvent) => {
+      setFirefoxVPNPingEvent(ev);
+    }, []),
+    onFirefoxVPNRelayTest: useCallback((ev: FirefoxVPNRelayStreamEvent) => {
+      setFirefoxVPNRelayEvent(ev);
+    }, []),
     onTestProgress: useCallback(
       (ev: TestProgressEvent) => {
         setTestJob({
@@ -347,6 +401,31 @@ function ControlPlane() {
         } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
           setAetherSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
         }
+      } else if (ev.task === "hysteria") {
+        setHysteriaProgress(ev);
+        if (ev.stage === "resolving") {
+          setHysteriaSpeedHistory([]);
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setHysteriaSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
+        }
+      } else if (ev.task === "firefoxvpn") {
+        setFirefoxVPNProgress(ev);
+        if (ev.stage === "resolving") {
+          setFirefoxVPNSpeedHistory([]);
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setFirefoxVPNSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
+        }
+      } else if (ev.task === "cottendns" || ev.task === "masterdns" || ev.task === "stormdns") {
+        const eng = ev.task;
+        setDNSTunnelProgress((prev) => ({ ...prev, [eng]: ev }));
+        if (ev.stage === "resolving") {
+          setDNSTunnelSpeedHistory((prev) => ({ ...prev, [eng]: [] }));
+        } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
+          setDNSTunnelSpeedHistory((prev) => ({
+            ...prev,
+            [eng]: [...(prev[eng] || []).slice(-39), ev.speed_bps],
+          }));
+        }
       } else if (ev.task === "geo") {
         setGeoProgress(ev);
         if (ev.file_index === 1 && ev.downloaded_bytes === 0) {
@@ -373,6 +452,15 @@ function ControlPlane() {
       });
     }, []),
   });
+
+  const openDNSScanner = useCallback(
+    (opts?: { tab?: "pools" | "scanner"; targetProfileId?: number }) => {
+      setDnsScannerTab(opts?.tab ?? "scanner");
+      setDnsScannerTargetID(opts?.targetProfileId);
+      setDnsScannerOpen(true);
+    },
+    [],
+  );
 
   function updateAppSettings(next: AppSettings) {
     setBootstrap((prev) => (prev ? { ...prev, settings: next } : prev));
@@ -423,6 +511,7 @@ function ControlPlane() {
             onToggleCollapse={() => setCollapsed((v) => !v)}
             onToggleTheme={toggle}
             onLogout={() => void handleLogout()}
+            hideLogout={Boolean(authState.loopback_bypass)}
             apiOnline={apiOnline}
             coreRunning={Boolean(coreStatus?.running)}
             arch={bootstrap?.version.arch ?? health?.version?.arch}
@@ -440,9 +529,9 @@ function ControlPlane() {
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-[var(--text-primary)]"
                 >
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                     <div className="min-w-0">
-                      <p className="font-semibold text-rose-300">
+                      <p className="font-semibold text-rose-800 dark:text-rose-300">
                         {t("security.openProxyTitle")}
                       </p>
                       <p className="mt-0.5 text-[var(--text-secondary)]">
@@ -454,7 +543,7 @@ function ControlPlane() {
                     <button
                       type="button"
                       onClick={() => setSection("settings")}
-                      className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1 font-semibold text-rose-200 transition-colors hover:bg-rose-500/25"
+                      className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1 font-semibold text-rose-800 transition-colors hover:bg-rose-500/25 dark:text-rose-200"
                     >
                       {t("security.openSettings")}
                     </button>
@@ -479,9 +568,9 @@ function ControlPlane() {
                   className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-[var(--text-primary)]"
                 >
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                     <div className="min-w-0">
-                      <p className="font-semibold text-amber-300">
+                      <p className="font-semibold text-amber-800 dark:text-amber-300">
                         {t("security.httpWarningTitle")}
                       </p>
                       <p className="mt-0.5 text-[var(--text-secondary)]">
@@ -526,11 +615,19 @@ function ControlPlane() {
                       subscriptions={subscriptions}
                       coreStatus={coreStatus}
                       aetherStatus={aetherStatus}
+                      psiphonStatus={psiphonStatus}
+                      hysteriaStatus={hysteriaStatus}
+                      dnstunnelStatus={dnstunnelStatus}
                       aetherScanEvent={aetherScanEvent}
+                      firefoxvpnStatus={firefoxvpnStatus}
+                      firefoxvpnPingEvent={firefoxvpnPingEvent}
+                      firefoxvpnRelayEvent={firefoxvpnRelayEvent}
                       testJob={testJob}
                       liveSpeedMap={liveSpeedMap}
+                      dnsPoolsVersion={dnsPoolsVersion}
+                      onOpenDNSScanner={openDNSScanner}
                       onReload={loadWorkspace}
-                      onRefreshCore={() => void refreshCore()}
+                      onRefreshCore={refreshCore}
                       onTestJobStarted={handleTestJobStarted}
                     />
                   )}
@@ -550,6 +647,10 @@ function ControlPlane() {
                     <CorePage
                       coreStatus={coreStatus}
                       aetherStatus={aetherStatus}
+                      psiphonStatus={psiphonStatus}
+                      hysteriaStatus={hysteriaStatus}
+                      dnstunnelStatus={dnstunnelStatus}
+                      firefoxvpnStatus={firefoxvpnStatus}
                       geoStatus={geoStatus}
                       geoSource={
                         bootstrap?.settings.geo.source ??
@@ -560,9 +661,17 @@ function ControlPlane() {
                       coreSpeedHistory={coreSpeedHistory}
                       aetherProgress={aetherProgress}
                       aetherSpeedHistory={aetherSpeedHistory}
+                      hysteriaProgress={hysteriaProgress}
+                      hysteriaSpeedHistory={hysteriaSpeedHistory}
+                      dnstunnelProgress={dnstunnelProgress}
+                      dnstunnelSpeedHistory={dnstunnelSpeedHistory}
+                      firefoxvpnProgress={firefoxvpnProgress}
+                      firefoxvpnSpeedHistory={firefoxvpnSpeedHistory}
                       geoProgress={geoProgress}
                       geoSpeedHistory={geoSpeedHistory}
-                      onRefreshStatus={() => void refreshCore()}
+                      onRefreshStatus={refreshCore}
+                      onFirefoxVPNStatusChange={setFirefoxVPNStatus}
+                      onOpenDNSScanner={openDNSScanner}
                     />
                   )}
                   {section === "connections" && (
@@ -622,11 +731,27 @@ function ControlPlane() {
               bootstrap={bootstrap}
               coreStatus={coreStatus}
               aetherStatus={aetherStatus}
+              psiphonStatus={psiphonStatus}
+              hysteriaStatus={hysteriaStatus}
+              dnstunnelStatus={dnstunnelStatus}
               health={health}
             />
           </div>
         </div>
       )}
+
+      <DNSResolverScannerModal
+        open={dnsScannerOpen}
+        onClose={() => {
+          setDnsScannerOpen(false);
+          setDnsPoolsVersion((v) => v + 1);
+        }}
+        profiles={profiles}
+        scanEvent={dnstunnelScanEvent}
+        initialTab={dnsScannerTab}
+        initialTargetProfileId={dnsScannerTargetID}
+        onReload={loadWorkspace}
+      />
     </div>
   );
 }

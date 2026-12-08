@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"c2ray/internal/dnstunnel"
 	"c2ray/internal/model"
 )
 
@@ -48,7 +49,12 @@ func Parse(input string) (profiles []model.Profile, parseErrors []string) {
 		}
 	}
 
-	// 2. If it doesn't contain "://", try base64 decoding.
+	// 1b. Check if input is a DNS tunnel client_config.toml snippet.
+	if strings.Contains(trimmed, "DOMAINS") && (strings.Contains(trimmed, "ENCRYPTION_KEY") || strings.Contains(trimmed, "TUNNEL_MODE")) && !strings.Contains(trimmed, "://") {
+		if p, err := dnstunnel.ParseTOMLProfile(trimmed); err == nil {
+			return []model.Profile{p}, nil
+		}
+	}
 	text := trimmed
 	if !strings.Contains(text, "://") {
 		if decoded, err := decodeBase64Flexible(text); err == nil && strings.Contains(decoded, "://") {
@@ -95,8 +101,22 @@ func ParseLine(line string) (model.Profile, error) {
 		return parseWireGuard(line)
 	case strings.HasPrefix(lower, "hysteria2://") || strings.HasPrefix(lower, "hy2://"):
 		return parseHysteria2(line)
+	case strings.HasPrefix(lower, "realm://") || strings.HasPrefix(lower, "realm+http://"):
+		return parseRealm(line)
 	case strings.HasPrefix(lower, "aether://"):
 		return parseAether(line)
+	case strings.HasPrefix(lower, "psiphon://"):
+		return parsePsiphon(line)
+	case strings.HasPrefix(lower, "firefoxvpn://") || strings.HasPrefix(lower, "ffvpn://") || strings.HasPrefix(lower, "armanvpn://"):
+		return parseFirefoxVPN(line)
+	case strings.HasPrefix(lower, "masterdns://"):
+		return parseDNSTunnelLink(line, dnstunnel.EngineMasterDNS)
+	case strings.HasPrefix(lower, "stormdns://"):
+		return parseDNSTunnelLink(line, dnstunnel.EngineStormDNS)
+	case strings.HasPrefix(lower, "cottendns://"):
+		return parseDNSTunnelLink(line, dnstunnel.EngineCottenDNS)
+	case strings.HasPrefix(lower, "soar://"):
+		return parseDNSTunnelLink(line, dnstunnel.EngineSoar)
 	default:
 		return model.Profile{}, fmt.Errorf("unsupported URI scheme")
 	}
@@ -114,9 +134,57 @@ func Fingerprint(p model.Profile) string {
 			aetherSig = string(b)
 		}
 	}
+	hySig := ""
+	if p.Settings.Hysteria != nil {
+		if b, err := json.Marshal(p.Settings.Hysteria); err == nil {
+			hySig = string(b)
+		}
+	}
+	dnsSig := ""
+	if p.Settings.DNSTunnel != nil {
+		if b, err := json.Marshal(p.Settings.DNSTunnel); err == nil {
+			dnsSig = string(b)
+		}
+	}
+	psiSig := ""
+	if p.Settings.Psiphon != nil {
+		if b, err := json.Marshal(p.Settings.Psiphon); err == nil {
+			psiSig = string(b)
+		}
+	}
+	ffSig := ""
+	fpProto := strings.ToLower(p.Protocol)
+	fpAddr := strings.ToLower(p.Address)
+	fpSec := strings.ToLower(p.Security)
+	if p.Settings.FirefoxVPN != nil {
+		norm := *p.Settings.FirefoxVPN
+		norm.AccountID = ""
+		norm.SwitchThresholdPercent = 0
+		norm.Country = strings.ToUpper(strings.TrimSpace(norm.Country))
+		if norm.SharedRelayEnabled != nil && *norm.SharedRelayEnabled {
+			norm.SharedRelayEnabled = nil
+		}
+		if norm.WarpEnabled != nil && *norm.WarpEnabled {
+			norm.WarpEnabled = nil
+		}
+		if norm.DNSFallbackToSystem != nil && *norm.DNSFallbackToSystem {
+			norm.DNSFallbackToSystem = nil
+		}
+		if norm.Transport == "" {
+			norm.Transport = "h2"
+		}
+		if b, err := json.Marshal(norm); err == nil {
+			ffSig = string(b)
+		}
+	}
+	if model.IsFirefoxVPNProtocol(fpProto) {
+		fpProto = "firefoxvpn"
+		fpAddr = ""
+		fpSec = ""
+	}
 	key := strings.Join([]string{
-		strings.ToLower(p.Protocol),
-		strings.ToLower(p.Address),
+		fpProto,
+		fpAddr,
 		strconv.Itoa(p.Port),
 		p.Settings.UUID,
 		p.Settings.Password,
@@ -125,7 +193,7 @@ func Fingerprint(p model.Profile) string {
 		p.Settings.Flow,
 		p.Settings.WGPublicKey,
 		strings.ToLower(normalizeNetwork(p.Network)),
-		strings.ToLower(p.Security),
+		fpSec,
 		p.Settings.Path,
 		p.Settings.ServiceName,
 		p.Settings.Authority,
@@ -140,10 +208,16 @@ func Fingerprint(p model.Profile) string {
 		p.Settings.PinnedPeerCertSha256,
 		p.Settings.Obfs,
 		p.Settings.ObfsPassword,
+		p.Settings.HyUDPHopPorts,
+		p.Settings.HyCore,
 		p.Settings.ExtraJSON,
 		p.Settings.XHTTPRawJSON,
 		p.Settings.FinalMaskJSON,
 		aetherSig,
+		hySig,
+		dnsSig,
+		psiSig,
+		ffSig,
 	}, "|")
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:16])
@@ -692,8 +766,86 @@ func parseWireGuard(raw string) (model.Profile, error) {
 	}, nil
 }
 
+func extractHysteriaMultiPort(raw string) (normalized string, firstPort int, multiPortSpec string) {
+	schemeIdx := strings.Index(raw, "://")
+	if schemeIdx < 0 {
+		return raw, 0, ""
+	}
+	prefix := raw[:schemeIdx+3]
+	rest := raw[schemeIdx+3:]
+
+	fragIdx := strings.Index(rest, "#")
+	frag := ""
+	if fragIdx >= 0 {
+		frag = rest[fragIdx:]
+		rest = rest[:fragIdx]
+	}
+	qIdx := strings.Index(rest, "?")
+	query := ""
+	if qIdx >= 0 {
+		query = rest[qIdx:]
+		rest = rest[:qIdx]
+	}
+	slashIdx := strings.Index(rest, "/")
+	path := ""
+	if slashIdx >= 0 {
+		path = rest[slashIdx:]
+		rest = rest[:slashIdx]
+	}
+
+	userPart := ""
+	hostPort := rest
+	if atIdx := strings.LastIndex(rest, "@"); atIdx >= 0 {
+		userPart = rest[:atIdx+1]
+		hostPort = rest[atIdx+1:]
+	}
+
+	var host, portSpec string
+	if strings.HasPrefix(hostPort, "[") {
+		if closeIdx := strings.Index(hostPort, "]"); closeIdx >= 0 {
+			host = hostPort[:closeIdx+1]
+			after := hostPort[closeIdx+1:]
+			if strings.HasPrefix(after, ":") {
+				portSpec = after[1:]
+			}
+		} else {
+			return raw, 0, ""
+		}
+	} else if colonIdx := strings.LastIndex(hostPort, ":"); colonIdx >= 0 && strings.Count(hostPort, ":") == 1 {
+		host = hostPort[:colonIdx]
+		portSpec = hostPort[colonIdx+1:]
+	} else {
+		return raw, 0, ""
+	}
+
+	if !strings.Contains(portSpec, ",") && !strings.Contains(portSpec, "-") {
+		return raw, 0, ""
+	}
+
+	// Extract first valid port from e.g. "123,5000-6000" or "20000-50000"
+	firstPort = 443
+	for _, seg := range strings.Split(portSpec, ",") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		if dashIdx := strings.Index(seg, "-"); dashIdx >= 0 {
+			if p, err := strconv.Atoi(strings.TrimSpace(seg[:dashIdx])); err == nil && p >= 1 && p <= 65535 {
+				firstPort = p
+				break
+			}
+		} else if p, err := strconv.Atoi(seg); err == nil && p >= 1 && p <= 65535 {
+			firstPort = p
+			break
+		}
+	}
+	rebuilt := prefix + userPart + host + ":" + strconv.Itoa(firstPort) + path + query + frag
+	return rebuilt, firstPort, portSpec
+}
+
 func parseHysteria2(raw string) (model.Profile, error) {
-	u, err := url.Parse(raw)
+	normRaw, firstPort, multiPortSpec := extractHysteriaMultiPort(raw)
+	u, err := url.Parse(normRaw)
 	if err != nil {
 		return model.Profile{}, err
 	}
@@ -701,17 +853,29 @@ func parseHysteria2(raw string) (model.Profile, error) {
 	if err != nil {
 		return model.Profile{}, err
 	}
+	if firstPort > 0 {
+		port = firstPort
+	}
 	q := u.Query()
 	upMbps, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(strings.ToLower(firstNonEmpty(q.Get("upmbps"), q.Get("up")))), "mbps"))
 	downMbps, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(strings.ToLower(firstNonEmpty(q.Get("downmbps"), q.Get("down")))), "mbps"))
 	udpIdle, _ := strconv.Atoi(q.Get("udpIdleTimeout"))
 	maxIdle, _ := strconv.Atoi(q.Get("maxIdleTimeout"))
 	keepAlive, _ := strconv.Atoi(q.Get("keepAlivePeriod"))
+
+	auth := u.User.Username()
+	if pass, hasPass := u.User.Password(); hasPass {
+		auth = auth + ":" + pass
+	}
+
+	hopPorts := firstNonEmpty(q.Get("mport"), q.Get("udphopPort"), multiPortSpec)
+	obfsType := strings.ToLower(strings.TrimSpace(q.Get("obfs")))
+
 	ps := model.ProfileSettings{
-		Password:          u.User.Username(),
+		Password:          auth,
 		Network:           "hysteria",
 		TLS:               "tls",
-		Obfs:              q.Get("obfs"),
+		Obfs:              obfsType,
 		ObfsPassword:      q.Get("obfs-password"),
 		UpMbps:            upMbps,
 		DownMbps:          downMbps,
@@ -720,10 +884,59 @@ func parseHysteria2(raw string) (model.Profile, error) {
 		HyMaxIdleTimeout:  maxIdle,
 		HyKeepAlivePeriod: keepAlive,
 		HyDisablePMTU:     parseBoolQuery(q.Get("disablePathMTUDiscovery")),
-		HyUDPHopPorts:     firstNonEmpty(q.Get("mport"), q.Get("udphopPort")),
+		HyUDPHopPorts:     hopPorts,
 		HyUDPHopInterval:  firstNonEmpty(q.Get("udphopInterval"), q.Get("hopInterval")),
 	}
 	applyCommonQuery(q, "hysteria", &ps)
+
+	var hc *model.HysteriaProfileConfig
+	ensureHC := func() *model.HysteriaProfileConfig {
+		if hc == nil {
+			hc = &model.HysteriaProfileConfig{}
+		}
+		return hc
+	}
+	if parseBoolQuery(q.Get("fastOpen"), q.Get("fast_open")) {
+		ensureHC().FastOpen = true
+	}
+	if parseBoolQuery(q.Get("lazy")) {
+		ensureHC().Lazy = true
+	}
+	if bp := strings.TrimSpace(firstNonEmpty(q.Get("bbrProfile"), q.Get("bbr_profile"))); bp != "" {
+		ensureHC().BBRProfile = bp
+	}
+	if minH := strings.TrimSpace(q.Get("minHopInterval")); minH != "" {
+		ensureHC().MinHopInterval = minH
+	}
+	if maxH := strings.TrimSpace(q.Get("maxHopInterval")); maxH != "" {
+		ensureHC().MaxHopInterval = maxH
+	}
+	if gMin, err := strconv.Atoi(strings.TrimSpace(q.Get("geckoMinPacketSize"))); err == nil && gMin > 0 {
+		ensureHC().GeckoMinPacketSize = gMin
+	}
+	if gMax, err := strconv.Atoi(strings.TrimSpace(q.Get("geckoMaxPacketSize"))); err == nil && gMax > 0 {
+		ensureHC().GeckoMaxPacketSize = gMax
+	}
+	if parseBoolQuery(q.Get("disableChromeParrot")) {
+		ensureHC().DisableChromeParrot = true
+	}
+	if parseBoolQuery(q.Get("disableLossCompensation")) {
+		ensureHC().DisableLossCompensation = true
+	}
+	if rm := strings.ToLower(strings.TrimSpace(q.Get("runMode"))); rm == "bridge" || rm == "standalone" {
+		ensureHC().RunMode = rm
+	}
+	if hc != nil {
+		ps.Hysteria = hc
+	}
+
+	coreParam := strings.ToLower(strings.TrimSpace(q.Get("core")))
+	if coreParam == "hysteria" || coreParam == "xray" {
+		ps.HyCore = coreParam
+	} else if obfsType == "gecko" || (hc != nil && (hc.FastOpen || hc.Lazy || hc.BBRProfile != "" || hc.MinHopInterval != "" || hc.DisableChromeParrot)) {
+		ps.HyCore = "hysteria"
+	}
+
 	return model.Profile{
 		Remark:    decodeRemark(u.Fragment, fmt.Sprintf("%s:%d", u.Hostname(), port)),
 		Protocol:  "hysteria2",
@@ -732,6 +945,46 @@ func parseHysteria2(raw string) (model.Profile, error) {
 		Network:   "hysteria",
 		Security:  "tls",
 		Settings:  ps,
+		ShareLink: raw,
+	}, nil
+}
+
+func parseRealm(raw string) (model.Profile, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return model.Profile{}, fmt.Errorf("invalid realm URI: %w", err)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return model.Profile{}, fmt.Errorf("realm URI missing rendezvous host")
+	}
+	port, err := parsePort(u.Port(), 443)
+	if err != nil {
+		port = 443
+	}
+	baseURI := raw
+	if idx := strings.Index(baseURI, "#"); idx >= 0 {
+		baseURI = baseURI[:idx]
+	}
+	fallbackRemark := "Realm P2P (" + host + ")"
+	if p := strings.Trim(u.Path, "/"); p != "" {
+		fallbackRemark = "Realm (" + p + ")"
+	}
+	return model.Profile{
+		Remark:   decodeRemark(u.Fragment, fallbackRemark),
+		Protocol: "hysteria2",
+		Address:  host,
+		Port:     port,
+		Network:  "hysteria",
+		Security: "tls",
+		Settings: model.ProfileSettings{
+			Network: "hysteria",
+			TLS:     "tls",
+			HyCore:  "hysteria",
+			Hysteria: &model.HysteriaProfileConfig{
+				ServerOverride: baseURI,
+			},
+		},
 		ShareLink: raw,
 	}, nil
 }
@@ -853,6 +1106,14 @@ func parseAether(raw string) (model.Profile, error) {
 		ac.ReconnectSecs = n
 	}
 
+	if psiMode := strings.ToLower(strings.TrimSpace(q.Get("psiphon"))); psiMode == "chain" || psiMode == "reverse" || psiMode == "only" {
+		ac.PsiphonMode = psiMode
+		pc := parsePsiphonQuery(q, "psiphon_")
+		if pc != nil {
+			ac.Psiphon = pc
+		}
+	}
+
 	var addr string
 	var port int
 	twoHops := proto == "gool" || proto == "mim" || proto == "wg-over-masque"
@@ -885,6 +1146,203 @@ func parseAether(raw string) (model.Profile, error) {
 		Network:   netLabel,
 		Security:  secLabel,
 		Settings:  ps,
+		ShareLink: raw,
+	}, nil
+}
+
+func parsePsiphonQuery(q url.Values, prefix string) *model.PsiphonProfileConfig {
+	pc := &model.PsiphonProfileConfig{
+		RunMode:              strings.ToLower(strings.TrimSpace(q.Get(prefix + "run_mode"))),
+		Region:               strings.ToUpper(strings.TrimSpace(q.Get(prefix + "region"))),
+		Mode:                 strings.ToLower(strings.TrimSpace(q.Get(prefix + "mode"))),
+		CDNIPs:               strings.TrimSpace(q.Get(prefix + "cdn_ips")),
+		CDNSNI:               strings.TrimSpace(q.Get(prefix + "cdn_sni")),
+		ServerListURL:        strings.TrimSpace(q.Get(prefix + "server_list_url")),
+		PropagationChannelID: strings.TrimSpace(q.Get(prefix + "propagation_channel_id")),
+		SponsorID:            strings.TrimSpace(q.Get(prefix + "sponsor_id")),
+	}
+	if setsRaw := strings.TrimSpace(q.Get(prefix + "cdn_sets")); setsRaw != "" {
+		for _, s := range strings.Split(setsRaw, ",") {
+			if t := strings.TrimSpace(s); t != "" {
+				pc.CDNSets = append(pc.CDNSets, t)
+			}
+		}
+	}
+	if lpRaw := strings.TrimSpace(q.Get(prefix + "limit_protocols")); lpRaw != "" {
+		for _, s := range strings.Split(lpRaw, ",") {
+			if t := strings.TrimSpace(s); t != "" {
+				pc.LimitProtocols = append(pc.LimitProtocols, t)
+			}
+		}
+	}
+	if dt := strings.TrimSpace(q.Get(prefix + "disable_tactics")); dt != "" {
+		v := parseBoolQuery(dt)
+		pc.DisableTactics = &v
+	}
+	if ub := strings.TrimSpace(q.Get(prefix + "use_builtin_cdn_spec")); ub != "" {
+		v := parseBoolQuery(ub)
+		pc.UseBuiltInCDNSpec = &v
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(q.Get(prefix + "ready_secs"))); err == nil && n > 0 {
+		pc.ReadyTimeoutSecs = n
+	}
+	if pc.RunMode == "" && pc.Region == "" && pc.Mode == "" && len(pc.CDNSets) == 0 &&
+		pc.CDNIPs == "" && pc.CDNSNI == "" && len(pc.LimitProtocols) == 0 &&
+		pc.DisableTactics == nil && pc.UseBuiltInCDNSpec == nil && pc.ReadyTimeoutSecs == 0 &&
+		pc.ServerListURL == "" && pc.PropagationChannelID == "" && pc.SponsorID == "" {
+		return nil
+	}
+	return pc
+}
+
+func parsePsiphon(raw string) (model.Profile, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return model.Profile{}, fmt.Errorf("invalid psiphon URI: %w", err)
+	}
+	q := u.Query()
+	pc := parsePsiphonQuery(q, "")
+	if pc == nil {
+		pc = &model.PsiphonProfileConfig{Mode: "auto"}
+	}
+	if pc.Mode == "" {
+		pc.Mode = "auto"
+	}
+	if pc.Region == "" && u.Hostname() != "" && len(u.Hostname()) == 2 {
+		pc.Region = strings.ToUpper(u.Hostname())
+	}
+	fallback := "Psiphon"
+	if pc.Region != "" {
+		fallback = "Psiphon " + pc.Region
+	}
+	return model.Profile{
+		Remark:   decodeRemark(u.Fragment, fallback),
+		Protocol: "psiphon",
+		Network:  pc.Mode,
+		Security: "psiphon",
+		Settings: model.ProfileSettings{
+			Psiphon: pc,
+		},
+		ShareLink: raw,
+	}, nil
+}
+
+func parseFirefoxVPN(raw string) (model.Profile, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return model.Profile{}, fmt.Errorf("invalid firefoxvpn URI: %w", err)
+	}
+	q := u.Query()
+	fc := &model.FirefoxVPNProfileConfig{
+		SelectionMode:     strings.ToLower(strings.TrimSpace(q.Get("mode"))),
+		Country:           strings.ToUpper(strings.TrimSpace(q.Get("country"))),
+		Transport:         strings.ToLower(strings.TrimSpace(q.Get("transport"))),
+		IPVersion:         strings.ToLower(strings.TrimSpace(q.Get("ip"))),
+		IdleSleep:         strings.TrimSpace(q.Get("idle")),
+		HelloSplit:        strings.ToLower(strings.TrimSpace(q.Get("split"))),
+		APIRelay:          strings.TrimSpace(q.Get("relay")),
+		APIRelayECH:       strings.ToLower(strings.TrimSpace(q.Get("ech"))),
+		APIRelayECHConfig: strings.TrimSpace(q.Get("ech_cfg")),
+	}
+	if fc.APIRelay != "" || parseBoolQuery(q.Get("relay_on")) {
+		fc.APIRelayEnabled = parseBoolQuery(q.Get("relay_on"))
+		if q.Get("relay_on") == "" && fc.APIRelay != "" {
+			fc.APIRelayEnabled = true
+		}
+	}
+	if sr := strings.TrimSpace(q.Get("shared_relay")); sr != "" {
+		v := parseBoolQuery(sr)
+		fc.SharedRelayEnabled = &v
+	}
+	if w := strings.TrimSpace(q.Get("warp")); w != "" {
+		v := parseBoolQuery(w)
+		fc.WarpEnabled = &v
+	}
+	fc.WarpAlways = parseBoolQuery(q.Get("warp_always"))
+	fc.WarpOnly = parseBoolQuery(q.Get("warp_only"))
+	if df := strings.TrimSpace(q.Get("dns_fallback")); df != "" {
+		v := parseBoolQuery(df)
+		fc.DNSFallbackToSystem = &v
+	}
+	if dnsCSV := splitCSV(q.Get("dns")); len(dnsCSV) > 0 {
+		fc.DNSServers = dnsCSV
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(q.Get("upconns"))); err == nil && n > 0 {
+		fc.UpstreamConnections = n
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(q.Get("maxconns"))); err == nil && n >= 0 && q.Get("maxconns") != "" {
+		fc.MaxConnections = n
+	}
+	if th, err := strconv.ParseFloat(strings.TrimSpace(q.Get("threshold")), 64); err == nil && th >= 50 && th <= 100 {
+		fc.SwitchThresholdPercent = th
+	}
+
+	userToken := strings.TrimSpace(u.User.Username())
+	host := strings.TrimSpace(u.Hostname())
+	portNum, _ := parsePort(u.Port(), 443)
+	if host == "" {
+		host = "vpn.mozilla.org"
+	}
+
+	if fc.SelectionMode == "" {
+		switch {
+		case strings.EqualFold(userToken, "fastest"):
+			fc.SelectionMode = "fastest"
+		case strings.EqualFold(userToken, "recommended") || strings.EqualFold(userToken, "rec"):
+			fc.SelectionMode = "recommended"
+		case len(userToken) == 2:
+			fc.SelectionMode = "country"
+			if fc.Country == "" {
+				fc.Country = strings.ToUpper(userToken)
+			}
+		case host != "" && !strings.EqualFold(host, "vpn.mozilla.org"):
+			fc.SelectionMode = "server"
+			fc.Server = fmt.Sprintf("%s:%d", host, portNum)
+		default:
+			fc.SelectionMode = "fastest"
+		}
+	}
+	if fc.SelectionMode == "country" && fc.Country == "" && len(userToken) == 2 {
+		fc.Country = strings.ToUpper(userToken)
+	}
+	if fc.SelectionMode == "server" && fc.Server == "" && host != "" {
+		fc.Server = fmt.Sprintf("%s:%d", host, portNum)
+	}
+	if fc.Transport == "" {
+		fc.Transport = "h2"
+	}
+
+	fallbackRemark := "Firefox VPN"
+	switch fc.SelectionMode {
+	case "fastest":
+		fallbackRemark = "Firefox VPN (Fastest)"
+	case "recommended":
+		fallbackRemark = "Firefox VPN (Recommended)"
+	case "country":
+		if fc.Country != "" {
+			fallbackRemark = "Firefox VPN " + fc.Country
+		}
+	case "server":
+		if fc.Server != "" {
+			fallbackRemark = "Firefox VPN " + fc.Server
+		}
+	}
+
+	secLabel := fc.SelectionMode
+	if fc.SelectionMode == "country" && fc.Country != "" {
+		secLabel = fc.Country
+	}
+
+	return model.Profile{
+		Remark:   decodeRemark(u.Fragment, fallbackRemark),
+		Protocol: "firefoxvpn",
+		Address:  host,
+		Port:     portNum,
+		Network:  fc.Transport,
+		Security: secLabel,
+		Settings: model.ProfileSettings{
+			FirefoxVPN: fc,
+		},
 		ShareLink: raw,
 	}, nil
 }

@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"c2ray/internal/aether"
+	"c2ray/internal/dnstunnel"
+	"c2ray/internal/hysteria"
 	"c2ray/internal/model"
 	"c2ray/internal/store"
 	"c2ray/internal/xray/config"
@@ -42,6 +45,33 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or conflicting Aether listen port"})
 		return
 	}
+	if body.Core.HysteriaListenPort == 0 {
+		body.Core.HysteriaListenPort = hysteria.DefaultListenPort
+	}
+	if body.Core.HysteriaListenPort < 1 || body.Core.HysteriaListenPort > 65530 ||
+		body.Core.HysteriaListenPort == body.Inbounds.SocksPort ||
+		body.Core.HysteriaListenPort == body.Inbounds.HTTPPort ||
+		body.Core.HysteriaListenPort == body.Core.AetherListenPort {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or conflicting Hysteria listen port"})
+		return
+	}
+	if body.Core.DNSTunnelListenPort == 0 {
+		body.Core.DNSTunnelListenPort = dnstunnel.DefaultListenPort
+	}
+	if body.Core.DNSTunnelListenPort < 1 || body.Core.DNSTunnelListenPort > 65530 ||
+		body.Core.DNSTunnelListenPort == body.Inbounds.SocksPort ||
+		body.Core.DNSTunnelListenPort == body.Inbounds.HTTPPort ||
+		body.Core.DNSTunnelListenPort == body.Core.AetherListenPort ||
+		body.Core.DNSTunnelListenPort == body.Core.HysteriaListenPort {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or conflicting DNS Tunnel listen port"})
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(body.Core.HysteriaDefaultCore)) {
+	case "hysteria":
+		body.Core.HysteriaDefaultCore = "hysteria"
+	default:
+		body.Core.HysteriaDefaultCore = "xray"
+	}
 	if body.Core.HysteriaUpMbps < 0 {
 		body.Core.HysteriaUpMbps = 0
 	}
@@ -77,7 +107,7 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var applyWarning string
-	if s.proc.Status().Running {
+	if s.isProxyRunning() {
 		if err := s.startActiveConfiguration(r.Context()); err != nil {
 			applyWarning = err.Error()
 		}
@@ -106,6 +136,10 @@ func (s *Server) handleConfigPreview(w http.ResponseWriter, r *http.Request) {
 	if aetherPort <= 0 {
 		aetherPort = aether.DefaultListenPort
 	}
+	hysteriaPort := appSettings.Core.HysteriaListenPort
+	if hysteriaPort <= 0 {
+		hysteriaPort = hysteria.DefaultListenPort
+	}
 	extraInbounds := s.loadExtraInbounds(r.Context())
 	var tunBypassPort int
 	if appSettings.TUN.Enabled {
@@ -115,6 +149,7 @@ func (s *Server) handleConfigPreview(w http.ResponseWriter, r *http.Request) {
 		APIPort:            s.proc.APIPort(),
 		AetherPort:         aetherPort,
 		AetherUpstreamPort: aetherPort + 3,
+		HysteriaPort:       hysteriaPort,
 		TUNBypassPort:      tunBypassPort,
 		AssetsDir:          s.cfg.AssetsDir(),
 		AllProfiles:        s.loadProfileMap(r.Context()),

@@ -17,9 +17,11 @@ type Config struct {
 	LogLevel          string
 	LogJSON           bool
 	DevMode           bool
-	AutoInstallXray   bool
-	AutoInstallAether bool
-	AutoStartCore     bool
+	AutoInstallXray       bool
+	AutoInstallAether     bool
+	AutoInstallPsiphon    bool
+	AutoInstallFirefoxVPN bool
+	AutoStartCore         bool
 	MirrorURL         string
 	WaitPID           int
 }
@@ -34,9 +36,11 @@ func Load() Config {
 		LogLevel:          envOrDefault("C2RAY_LOG_LEVEL", "info"),
 		LogJSON:           envBool("C2RAY_LOG_JSON", false),
 		DevMode:           envBool("C2RAY_DEV", false),
-		AutoInstallXray:   envBool("C2RAY_AUTO_INSTALL_XRAY", false),
-		AutoInstallAether: envBool("C2RAY_AUTO_INSTALL_AETHER", false),
-		AutoStartCore:     envBool("C2RAY_AUTO_START", true),
+		AutoInstallXray:       envBool("C2RAY_AUTO_INSTALL_XRAY", false),
+		AutoInstallAether:     envBool("C2RAY_AUTO_INSTALL_AETHER", false),
+		AutoInstallPsiphon:    envBool("C2RAY_AUTO_INSTALL_PSIPHON", false),
+		AutoInstallFirefoxVPN: envBool("C2RAY_AUTO_INSTALL_FIREFOXVPN", false),
+		AutoStartCore:         envBool("C2RAY_AUTO_START", true),
 		MirrorURL:         strings.TrimSpace(os.Getenv("C2RAY_MIRROR_URL")),
 	}
 
@@ -49,6 +53,8 @@ func Load() Config {
 	fs.BoolVar(&cfg.DevMode, "dev", cfg.DevMode, "Enable dev mode with permissive CORS (env C2RAY_DEV)")
 	fs.BoolVar(&cfg.AutoInstallXray, "auto-install-xray", cfg.AutoInstallXray, "Auto-download Xray and Geo files on first boot if missing")
 	fs.BoolVar(&cfg.AutoInstallAether, "auto-install-aether", cfg.AutoInstallAether, "Auto-download Aether on first boot if missing")
+	fs.BoolVar(&cfg.AutoInstallPsiphon, "auto-install-psiphon", cfg.AutoInstallPsiphon, "Auto-download Psiphon on first boot if missing")
+	fs.BoolVar(&cfg.AutoInstallFirefoxVPN, "auto-install-firefoxvpn", cfg.AutoInstallFirefoxVPN, "Auto-download Firefox VPN core on first boot if missing")
 	fs.BoolVar(&cfg.AutoStartCore, "auto-start", cfg.AutoStartCore, "Auto-start core on boot when an active profile exists")
 	fs.IntVar(&cfg.WaitPID, "wait-pid", 0, "Internal: wait for prior PID to exit before binding ports")
 	_ = fs.Parse(os.Args[1:])
@@ -90,6 +96,26 @@ func (c Config) AetherDir() string {
 	return filepath.Join(c.DataDir, "aether")
 }
 
+// HysteriaDir returns the persistent directory storing Hysteria certificates and state.
+func (c Config) HysteriaDir() string {
+	return filepath.Join(c.DataDir, "hysteria")
+}
+
+// DNSTunnelDir returns the persistent directory storing DNS tunnel configs, caches, and resolver datasets.
+func (c Config) DNSTunnelDir() string {
+	return filepath.Join(c.DataDir, "dnstunnel")
+}
+
+// PsiphonDir returns the persistent directory storing Psiphon state, server DB, and generated configs.
+func (c Config) PsiphonDir() string {
+	return filepath.Join(c.DataDir, "psiphon")
+}
+
+// FirefoxVPNDir returns the persistent directory storing Firefox VPN accounts, config.json, server cache, and logs.
+func (c Config) FirefoxVPNDir() string {
+	return filepath.Join(c.DataDir, "firefoxvpn")
+}
+
 // EnsureDirs creates the data directory and all required subdirectories.
 func (c Config) EnsureDirs() error {
 	dirs := []string{
@@ -99,6 +125,10 @@ func (c Config) EnsureDirs() error {
 		c.LogsDir(),
 		c.TmpDir(),
 		c.AetherDir(),
+		c.HysteriaDir(),
+		c.DNSTunnelDir(),
+		c.PsiphonDir(),
+		c.FirefoxVPNDir(),
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

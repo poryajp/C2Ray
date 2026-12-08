@@ -25,7 +25,7 @@ func (s *Server) handleAetherStatus(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleAetherReleases(w http.ResponseWriter, r *http.Request) {
 	useProxy := r.URL.Query().Get("use_proxy") == "true"
 	socksPort := s.currentSocksPort(r.Context())
-	client := updater.HTTPClient(useProxy && s.proc.Status().Running, socksPort, 30*time.Second)
+	client := updater.HTTPClient(useProxy && s.isProxyRunning(), socksPort, 30*time.Second)
 
 	releases, err := aether.ListReleases(r.Context(), client, "", 15)
 	if err != nil {
@@ -42,10 +42,10 @@ func (s *Server) handleAetherInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wasXrayRunning := s.proc.Status().Running
 	wasAetherRunning := s.aether.Status().Running
+	wasPsiphonRunning := s.psiphon.Status().Running
 	socksPort := s.currentSocksPort(r.Context())
-	client := updater.HTTPClient(body.UseProxy && wasXrayRunning, socksPort, 5*time.Minute)
+	client := updater.HTTPClient(body.UseProxy && s.isProxyRunning(), socksPort, 5*time.Minute)
 	s.proc.AppendLog("c2ray", "info", fmt.Sprintf("installing aether (%s)...", body.Version))
 
 	info, err := aether.Install(r.Context(), updater.InstallOptions{
@@ -59,7 +59,14 @@ func (s *Server) handleAetherInstall(w http.ResponseWriter, r *http.Request) {
 		},
 		BeforeSwap: func() error {
 			if wasAetherRunning {
-				return s.aether.Stop()
+				if err := s.aether.Stop(); err != nil {
+					return err
+				}
+			}
+			if wasPsiphonRunning {
+				if err := s.psiphon.Stop(); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -71,12 +78,14 @@ func (s *Server) handleAetherInstall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.proc.AppendLog("c2ray", "info", fmt.Sprintf("installed aether v%s", info.Version))
-	if wasAetherRunning {
+	if wasAetherRunning || wasPsiphonRunning {
 		_ = s.startActiveConfiguration(r.Context())
 	}
 	status := s.aether.Status()
+	psiStatus := s.psiphon.Status()
 	s.hub.Broadcast("aether_status", status)
-	writeJSON(w, http.StatusOK, map[string]any{"core": info, "aether": status})
+	s.hub.Broadcast("psiphon_status", psiStatus)
+	writeJSON(w, http.StatusOK, map[string]any{"core": info, "aether": status, "psiphon": psiStatus})
 }
 
 func (s *Server) handleAetherUpload(w http.ResponseWriter, r *http.Request) {
@@ -93,8 +102,12 @@ func (s *Server) handleAetherUpload(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	wasAetherRunning := s.aether.Status().Running
+	wasPsiphonRunning := s.psiphon.Status().Running
 	if wasAetherRunning {
 		_ = s.aether.Stop()
+	}
+	if wasPsiphonRunning {
+		_ = s.psiphon.Stop()
 	}
 
 	info, err := aether.InstallFromReader(r.Context(), file, hdr.Filename, s.cfg.BinDir(), s.cfg.TmpDir(), false)
@@ -104,12 +117,14 @@ func (s *Server) handleAetherUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.proc.AppendLog("c2ray", "info", fmt.Sprintf("uploaded aether v%s", info.Version))
-	if wasAetherRunning {
+	if wasAetherRunning || wasPsiphonRunning {
 		_ = s.startActiveConfiguration(r.Context())
 	}
 	status := s.aether.Status()
+	psiStatus := s.psiphon.Status()
 	s.hub.Broadcast("aether_status", status)
-	writeJSON(w, http.StatusOK, map[string]any{"core": info, "aether": status})
+	s.hub.Broadcast("psiphon_status", psiStatus)
+	writeJSON(w, http.StatusOK, map[string]any{"core": info, "aether": status, "psiphon": psiStatus})
 }
 
 func (s *Server) handleAetherStop(w http.ResponseWriter, _ *http.Request) {
@@ -134,7 +149,7 @@ func (s *Server) handleAetherKeysRegister(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	if body.UseProxy && s.proc.Status().Running {
+	if body.UseProxy && s.isProxyRunning() {
 		body.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", s.currentSocksPort(r.Context()))
 	} else if bypass := s.tunMgr.BypassInfo(); bypass.Active && bypass.SOCKSPort > 0 {
 		body.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
@@ -201,7 +216,7 @@ func (s *Server) handleAetherScan(w http.ResponseWriter, r *http.Request) {
 	target.Protocol = "aether"
 
 	var scanOpts aether.ScanOptions
-	if body.UseProxy && s.proc.Status().Running {
+	if body.UseProxy && s.isProxyRunning() {
 		scanOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", s.currentSocksPort(r.Context()))
 	} else if bypass := s.tunMgr.BypassInfo(); bypass.Active {
 		if runtime.GOOS == "linux" && bypass.SOMark > 0 {
@@ -244,13 +259,32 @@ func (s *Server) handleAetherPreviewCommand(w http.ResponseWriter, r *http.Reque
 	if port <= 0 {
 		port = aether.DefaultListenPort
 	}
+	psiPort := appSettings.Core.PsiphonListenPort
+	if psiPort <= 0 {
+		psiPort = 1821
+	}
+	ffPort := appSettings.Core.FirefoxVPNListenPort
+	if ffPort <= 0 {
+		ffPort = 1849
+	}
 	opts := aether.RunOptions{
 		ListenPort: port,
 		ConfigPath: filepath.Join(s.cfg.AetherDir(), aether.BaseConfigFile),
 		LogLevel:   appSettings.Core.LogLevel,
 	}
+	if aether.NormalizeConfig(body).PsiphonMode != "" {
+		opts.PsiphonBinPath = s.psiphon.BinPath()
+		opts.PsiphonBindPort = port + 1
+		opts.PsiphonStateDir = filepath.Join(s.cfg.PsiphonDir(), "aether-state")
+	}
 	if body.Settings.DialerProxyID != nil && *body.Settings.DialerProxyID > 0 {
-		opts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", port+3)
+		if up, err := s.profiles.Get(r.Context(), *body.Settings.DialerProxyID); err == nil && model.IsPsiphonProtocol(up.Protocol) {
+			opts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", psiPort)
+		} else if err == nil && model.IsFirefoxVPNProtocol(up.Protocol) {
+			opts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", ffPort)
+		} else {
+			opts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", port+3)
+		}
 	} else if appSettings.TUN.Enabled && appSettings.TUN.SOFMark > 0 {
 		opts.SOMark = appSettings.TUN.SOFMark
 	}

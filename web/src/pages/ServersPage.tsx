@@ -48,8 +48,14 @@ import type {
   AetherStatus,
   BalancerGroup,
   CoreStatus,
+  DNSTunnelStatus,
   ExitIPResult,
+  FirefoxVPNPingStreamEvent,
+  FirefoxVPNRelayStreamEvent,
+  FirefoxVPNStatus,
+  HysteriaStatus,
   Profile,
+  PsiphonStatus,
   Subscription,
   TestJobStatus,
   TestMode,
@@ -60,9 +66,17 @@ interface ServersPageProps {
   subscriptions: Subscription[];
   coreStatus: CoreStatus | null;
   aetherStatus: AetherStatus | null;
+  psiphonStatus: PsiphonStatus | null;
+  hysteriaStatus: HysteriaStatus | null;
+  dnstunnelStatus: DNSTunnelStatus | null;
   aetherScanEvent: AetherScanEvent | null;
+  firefoxvpnStatus: FirefoxVPNStatus | null;
+  firefoxvpnPingEvent: FirefoxVPNPingStreamEvent | null;
+  firefoxvpnRelayEvent: FirefoxVPNRelayStreamEvent | null;
   testJob: TestJobStatus | null;
   liveSpeedMap: Record<number, number>;
+  dnsPoolsVersion: number;
+  onOpenDNSScanner: (opts?: { tab?: "pools" | "scanner"; targetProfileId?: number }) => void;
   onReload: () => Promise<void>;
   onRefreshCore: () => void;
   onTestJobStarted: (status: TestJobStatus, targetIDs?: number[]) => void;
@@ -75,9 +89,17 @@ export function ServersPage({
   subscriptions,
   coreStatus,
   aetherStatus,
+  psiphonStatus,
+  hysteriaStatus,
+  dnstunnelStatus,
   aetherScanEvent,
+  firefoxvpnStatus,
+  firefoxvpnPingEvent,
+  firefoxvpnRelayEvent,
   testJob,
   liveSpeedMap,
+  dnsPoolsVersion,
+  onOpenDNSScanner,
   onReload,
   onRefreshCore,
   onTestJobStarted,
@@ -95,6 +117,7 @@ export function ServersPage({
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importGroup, setImportGroup] = useState<string>("default");
+  const [importHyCore, setImportHyCore] = useState<string>("");
   const [importing, setImporting] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -211,7 +234,12 @@ export function ServersPage({
   }, [profiles, group, search, sortBy]);
 
   // Keyboard shortcuts (ignored inside text fields and open dialogs)
-  const canRunDelayOrSpeed = Boolean(coreStatus?.installed || aetherStatus?.installed);
+  const canRunDelayOrSpeed = Boolean(
+    coreStatus?.installed ||
+      aetherStatus?.installed ||
+      psiphonStatus?.installed ||
+      hysteriaStatus?.installed,
+  );
   const shortcutStateRef = useRef({
     filtered,
     selectedIDs,
@@ -546,9 +574,10 @@ export function ServersPage({
     setImporting(true);
     try {
       const subID = importGroup === "default" ? null : Number(importGroup);
-      const res = await api.importProfiles(importText, subID);
+      const res = await api.importProfiles(importText, subID, importHyCore || undefined);
       pushToast(t("servers.toastImported", { count: res.imported }), "success");
       setImportText("");
+      setImportHyCore("");
       setImportOpen(false);
       await onReload();
     } catch (err) {
@@ -661,7 +690,7 @@ export function ServersPage({
           <div
             role="tablist"
             aria-label="Server groups"
-            className="custom-scroll flex min-w-0 items-center gap-1.5 overflow-x-auto"
+            className="custom-scroll flex min-w-0 items-center gap-1.5 overflow-x-auto p-0.5"
           >
             {tabs.map((tab) => {
               const active = group === tab.id;
@@ -685,7 +714,7 @@ export function ServersPage({
                     <motion.span
                       layoutId="group-tab-pill"
                       transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-500/18 to-indigo-500/15 ring-1 ring-cyan-400/35"
+                      className="absolute inset-0 rounded-xl border border-cyan-500/50 bg-gradient-to-r from-cyan-500/18 to-indigo-500/15 dark:border-cyan-400/40"
                     />
                   )}
                   <span className="relative z-10">{tab.label}</span>
@@ -1067,7 +1096,20 @@ export function ServersPage({
                             ? `${p.address}:${p.port || 443}`
                             : t("servers.autoScan");
                         })()
-                      : `${p.address}:${p.port}`;
+                      : p.protocol === "firefoxvpn"
+                        ? (() => {
+                            const fc = p.settings.firefoxvpn;
+                            const m = (fc?.selection_mode || "fastest").toLowerCase();
+                            if (m === "country" && fc?.country) {
+                              return `${fc.country.toUpperCase()} · Mozilla VPN`;
+                            }
+                            if (m === "server" && fc?.server) {
+                              return fc.server;
+                            }
+                            if (m === "recommended") return t("firefoxvpn.modeRecommended");
+                            return t("firefoxvpn.modeFastest");
+                          })()
+                        : `${p.address}:${p.port}`;
                   return (
                     <tr
                       key={`${isStacked ? "m" : "d"}-${p.id}`}
@@ -1106,12 +1148,70 @@ export function ServersPage({
                         <span
                           className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                             p.protocol === "aether"
-                              ? "bg-violet-500/18 text-violet-400"
-                              : "bg-indigo-500/12 text-[var(--brand-secondary)]"
+                              ? "bg-violet-500/18 text-violet-700 dark:text-violet-300"
+                              : p.protocol === "psiphon"
+                                ? "bg-sky-500/18 text-sky-700 dark:text-sky-300"
+                                : p.protocol === "dnstunnel"
+                                  ? "bg-sky-500/18 text-sky-700 dark:text-sky-300"
+                                  : p.protocol === "firefoxvpn"
+                                    ? "bg-orange-500/18 text-orange-700 dark:text-orange-300"
+                                    : p.protocol === "hysteria2" && p.settings.hy_core === "hysteria"
+                                      ? "bg-amber-500/20 text-amber-800 dark:bg-amber-500/18 dark:text-amber-300"
+                                      : "bg-indigo-500/12 text-[var(--brand-secondary)]"
                           }`}
                         >
-                          {p.protocol}
+                          {p.protocol === "psiphon"
+                            ? `PSIPHON${p.settings.psiphon?.region ? ` · ${p.settings.psiphon.region}` : ""}${p.settings.psiphon?.run_mode === "standalone" ? " · STANDALONE" : ""}`
+                            : p.protocol === "firefoxvpn"
+                              ? "FIREFOX VPN"
+                              : p.protocol === "aether" && p.settings.aether?.psiphon_mode && p.settings.aether.psiphon_mode !== "off"
+                              ? `AETHER · PSI:${p.settings.aether.psiphon_mode.toUpperCase()}`
+                              : p.protocol === "dnstunnel"
+                            ? p.settings.dnstunnel?.engine === "cottendns" &&
+                              p.settings.dnstunnel?.cotten?.tunnel_mode === "cottenmax"
+                              ? "CottenMax"
+                              : p.settings.dnstunnel?.engine === "cottendns"
+                                ? "CottenDNS"
+                                : p.settings.dnstunnel?.engine === "masterdns"
+                                  ? "MasterDNS"
+                                  : p.settings.dnstunnel?.engine === "stormdns"
+                                    ? "StormDNS"
+                                    : p.settings.dnstunnel?.engine === "soar"
+                                      ? "Soar"
+                                      : "DNS Tunnel"
+                            : p.protocol}
                         </span>
+                        {p.protocol === "hysteria2" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextCore = p.settings.hy_core === "hysteria" ? "xray" : "hysteria";
+                              await api.updateProfile(p.id, {
+                                ...p,
+                                settings: { ...p.settings, hy_core: nextCore },
+                              });
+                              pushToast(
+                                t("servers.toastSwitchedHyCore", {
+                                  core: nextCore === "hysteria" ? "Hysteria 2" : "Xray",
+                                }),
+                                "info",
+                              );
+                              await onReload();
+                            }}
+                            title={t("servers.switchHyCoreTip")}
+                            className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase transition-colors ${
+                              p.settings.hy_core === "hysteria"
+                                ? "bg-amber-500/22 text-amber-800 hover:bg-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300"
+                                : "bg-cyan-500/15 text-[var(--brand-primary)] hover:bg-cyan-500/25"
+                            }`}
+                          >
+                            {p.settings.hy_core === "hysteria"
+                              ? p.settings.hysteria?.run_mode === "standalone"
+                                ? "HY2 · Direct"
+                                : "HY2 · Hysteria"
+                              : "HY2 · Xray"}
+                          </button>
+                        )}
                       </td>
                       <td
                         data-label={t("servers.colAddress")}
@@ -1134,7 +1234,7 @@ export function ServersPage({
                               ap === "masque" || ap === "mim" || ap === "wg-over-masque";
                             return (
                               <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                                <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-semibold uppercase text-violet-300">
+                                <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-semibold uppercase text-violet-700 dark:text-violet-300">
                                   {overMasque ? `${ap}·${trMode}` : ap}
                                 </span>
                                 {ac?.noize &&
@@ -1184,8 +1284,46 @@ export function ServersPage({
                                   p.settings.dialer_proxy_id > 0 && (
                                     <span
                                       title="Chained over upstream Xray server"
-                                      className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-400"
+                                      className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-700 dark:text-violet-300"
                                     >
+                                      CHAIN
+                                    </span>
+                                  )}
+                              </div>
+                            );
+                          })()
+                        ) : p.protocol === "firefoxvpn" ? (
+                          (() => {
+                            const fc = p.settings.firefoxvpn;
+                            const trMode = (fc?.transport || "h2").toUpperCase();
+                            const sel = (fc?.selection_mode || "fastest").toLowerCase();
+                            return (
+                              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                {sel === "country" && fc?.country ? (
+                                  <span className="inline-flex items-center gap-1 rounded bg-orange-500/15 px-1.5 py-0.5 font-semibold uppercase text-orange-700 dark:text-orange-300">
+                                    <CountryFlag code={fc.country} />
+                                    {fc.country}
+                                  </span>
+                                ) : (
+                                  <span className="rounded bg-orange-500/15 px-1.5 py-0.5 font-semibold uppercase text-orange-700 dark:text-orange-300">
+                                    {sel === "recommended"
+                                      ? "AUTO REC"
+                                      : sel === "server"
+                                        ? "SERVER"
+                                        : "AUTO FASTEST"}
+                                  </span>
+                                )}
+                                <span className="rounded bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono font-semibold text-[var(--text-secondary)]">
+                                  {trMode}
+                                </span>
+                                {fc?.warp_only && (
+                                  <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-bold uppercase text-violet-700 dark:text-violet-300">
+                                    WARP
+                                  </span>
+                                )}
+                                {p.settings.dialer_proxy_id != null &&
+                                  p.settings.dialer_proxy_id > 0 && (
+                                    <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-bold uppercase text-violet-700 dark:text-violet-300">
                                       CHAIN
                                     </span>
                                   )}
@@ -1226,7 +1364,7 @@ export function ServersPage({
                             p.settings.encryption.toLowerCase() !== "none" && (
                               <span
                                 title="VLESS Encryption enabled"
-                                className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-400"
+                                className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300"
                               >
                                 ENC
                               </span>
@@ -1243,7 +1381,7 @@ export function ServersPage({
                             p.settings.dialer_proxy_id > 0 && (
                               <span
                                 title="Chained via upstream relay (dialerProxy)"
-                                className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-400"
+                                className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-violet-700 dark:text-violet-300"
                               >
                                 CHAIN
                               </span>
@@ -1680,10 +1818,25 @@ export function ServersPage({
               required
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
-              placeholder="vless://...&#10;vmess://...&#10;trojan://...&#10;aether://?protocol=masque&amp;transport=h2#Aether"
+              placeholder="vless://...&#10;vmess://...&#10;trojan://...&#10;hysteria2://...&#10;aether://...&#10;psiphon://...&#10;cottendns://... | soar://... | masterdns://... | stormdns://... | TOML"
               className="c2ray-input mt-1 font-mono text-xs"
             />
           </label>
+
+          {/hysteria2?:\/\/|hy2:\/\//i.test(importText) && (
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              {t("servers.importHyCoreLabel")}
+              <select
+                value={importHyCore}
+                onChange={(e) => setImportHyCore(e.target.value)}
+                className="c2ray-input mt-1"
+              >
+                <option value="">{t("servers.importHyCoreDefault")}</option>
+                <option value="hysteria">{t("hy.engineHysteria")}</option>
+                <option value="xray">{t("hy.engineXray")}</option>
+              </select>
+            </label>
+          )}
 
           <div className="flex justify-end gap-2">
             <button
@@ -1748,7 +1901,16 @@ export function ServersPage({
           group !== "all" && group !== "default" ? Number(group) : null
         }
         aetherInstalled={Boolean(aetherStatus?.installed)}
+        psiphonStatus={psiphonStatus}
+        hysteriaInstalled={Boolean(hysteriaStatus?.installed)}
+        dnstunnelStatus={dnstunnelStatus}
+        dnsPoolsVersion={dnsPoolsVersion}
+        onOpenDNSScanner={onOpenDNSScanner}
         aetherScanEvent={aetherScanEvent}
+        firefoxvpnStatus={firefoxvpnStatus}
+        firefoxvpnPingEvent={firefoxvpnPingEvent}
+        firefoxvpnRelayEvent={firefoxvpnRelayEvent}
+        onRefreshCore={onRefreshCore}
         onSaved={onReload}
       />
 

@@ -41,12 +41,17 @@ type RoutingSettings struct {
 // CoreSettings controls Xray and companion Aether subprocess logging, crash recovery, loopback ports,
 // and protocol-wide transport defaults (such as Hysteria2 global max bandwidth).
 type CoreSettings struct {
-	LogLevel         string `json:"log_level"`
-	AutoRestart      bool   `json:"auto_restart"`
-	AccessLogStream  bool   `json:"access_log_stream"`
-	AetherListenPort int    `json:"aether_listen_port"`
-	HysteriaUpMbps   int    `json:"hysteria_up_mbps"`
-	HysteriaDownMbps int    `json:"hysteria_down_mbps"`
+	LogLevel            string `json:"log_level"`
+	AutoRestart         bool   `json:"auto_restart"`
+	AccessLogStream     bool   `json:"access_log_stream"`
+	AetherListenPort     int    `json:"aether_listen_port"`
+	PsiphonListenPort    int    `json:"psiphon_listen_port"`
+	HysteriaListenPort   int    `json:"hysteria_listen_port"`
+	DNSTunnelListenPort  int    `json:"dnstunnel_listen_port"`
+	FirefoxVPNListenPort int    `json:"firefoxvpn_listen_port"`
+	HysteriaDefaultCore string `json:"hysteria_default_core"`
+	HysteriaUpMbps      int    `json:"hysteria_up_mbps"`
+	HysteriaDownMbps    int    `json:"hysteria_down_mbps"`
 }
 
 // FragmentSettings controls TLS ClientHello fragmentation for censorship circumvention.
@@ -147,9 +152,14 @@ func DefaultSettings() AppSettings {
 			DomainStrategy: "IPIfNonMatch",
 		},
 		Core: CoreSettings{
-			LogLevel:         "warning",
-			AutoRestart:      true,
-			AetherListenPort: 1819,
+			LogLevel:            "warning",
+			AutoRestart:         true,
+			AetherListenPort:     1819,
+			PsiphonListenPort:    1821,
+			HysteriaListenPort:   1829,
+			DNSTunnelListenPort:  1839,
+			FirefoxVPNListenPort: 1849,
+			HysteriaDefaultCore: "xray",
 		},
 		Fragment: FragmentSettings{
 			Enabled:  false,

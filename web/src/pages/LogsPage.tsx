@@ -107,6 +107,9 @@ export function LogsPage({ logs, onClearLocal, onReloadLogs }: LogsPageProps) {
             <option value="all">{t("logs.allSources")}</option>
             <option value="xray">xray</option>
             <option value="aether">aether</option>
+            <option value="psiphon">psiphon</option>
+            <option value="hysteria">hysteria</option>
+            <option value="dnstunnel">dnstunnel</option>
             <option value="c2ray">c2ray</option>
           </select>
 
@@ -198,7 +201,13 @@ export function LogsPage({ logs, onClearLocal, onReloadLogs }: LogsPageProps) {
                     className={`shrink-0 rounded px-1.5 text-[10px] ${
                       entry.source === "aether"
                         ? "bg-violet-500/25 text-violet-300"
-                        : "bg-slate-800 text-slate-300"
+                        : entry.source === "psiphon"
+                          ? "bg-sky-500/25 text-sky-300"
+                          : entry.source === "dnstunnel"
+                            ? "bg-teal-500/25 text-teal-300"
+                            : entry.source === "hysteria"
+                              ? "bg-amber-500/25 text-amber-300"
+                              : "bg-slate-800 text-slate-300"
                     }`}
                   >
                     {entry.source}

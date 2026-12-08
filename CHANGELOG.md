@@ -5,6 +5,36 @@ All notable changes to **C2Ray** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **Core Visual Identity & Fleet Hub Redesign (`CoreIcons.tsx`, `coreTheme.ts`, `CorePage.tsx`):**
+  - Designed bespoke SVG icons (`CoreIcon`) and distinct signature color tokens for every integrated core/engine (`Xray-core` Cyan, `Aether` Violet, `Psiphon` Pink, `Hysteria 2` Amber, `DNS Tunnel` Blue, `Firefox VPN` Orange, `Geo Assets` Emerald), propagated consistently across `Core`, `Servers`, `StatusDock`, `ProfileEditorModal`, `Logs`, `Connections`, and `Settings`.
+  - Redesigned `CorePage` into a Master-Detail Fleet Hub with top summary cards, uniform card hover lift, strong active-card highlights (thicker accent bar, double ring, corner glow, high-contrast Selected badge), and color-matched detail workspace border.
+- **Quick TUN Mode Toggle & Decluttered Navigation (`Sidebar.tsx`, `StatusDock.tsx`):**
+  - Moved live running core indicators into the left sidebar footer (`Active Cores`) and simplified the bottom `StatusDock`.
+  - Added a live-synced one-click **TUN Mode** toggle switch directly in `StatusDock`.
+- **Core-Icon Protocol Picker & Unified HY2 Badge (`ProtocolSelect.tsx`, `ProfileEditorModal.tsx`, `ServersPage.tsx`):**
+  - Replaced the native protocol `<select>` with an accessible grouped `ProtocolSelect` displaying core icons beside each protocol (showing both `Xray` and `Hysteria 2` icons for `hysteria2`), complete with keyboard navigation, viewport flip detection, and animated dropdown reveal.
+  - Replaced duplicate `HYSTERIA2` + `HY2 · ...` badges in the `Servers` table with a single core-icon-equipped clickable `HY2 · Hysteria` / `HY2 · Direct` / `HY2 · Xray` toggle pill.
+- **Concurrent Single-Config Testing (`internal/tester/tester.go`, `internal/api/handlers_tests.go`, `App.tsx`, `ServersPage.tsx`):**
+  - Added `StartSingleTest` and `single` event routing so any number of individual server tests (`TCPing`, `Real Delay`, `Speed Test`) run concurrently without blocking each other or displaying the batch toolbar progress bar; covered by `TestConcurrentSingleTests`.
+- **Global Unified UI Interaction System (`web/src/index.css`):**
+  - Centralized `@layer base` `:where(button)` hover lift (`translate: 0 -2px`), press scale (`scale: 0.97`), focus-visible ring, and `prefers-reduced-motion` support alongside reusable `@layer components` primitives (`.c2ray-btn*`, `.c2ray-card-interactive`, `.c2ray-no-lift`), while keeping sidebar (`aside`), navigation (`nav`), table headers (`thead`), tabs, and menu/option items grounded.
+
+### Changed
+- **Decluttered Servers Tab (`ServersPage.tsx`):**
+  - Consolidated secondary header tools (`Balancers`, `Deduplicate`, `Shortcuts`, `Prune Timeouts`) into a `Tools` menu, switched bulk actions to a contextual bar shown only when rows are selected, and streamlined row actions into borderless ghost icons plus a viewport-aware `⋯` overflow menu with `role="menu"` / `role="menuitem"`.
+- **Fixed-Height Animated Profile Editor (`Modal.tsx`, `ProfileEditorModal.tsx`, `index.css`):**
+  - Eliminated vertical modal height jumping across tabs via a fixed `min(84dvh, 720px)` dialog layout (`c2ray-dialog-fixed`), pinned header/tabs/footer with independently scrollable body (`scrollbar-gutter: stable`), core-colored top accent bar & header pill, Framer Motion `layoutId` sliding tab indicator, direction-aware GPU compositor tab transitions (preserving child state), and a footer Prev/Next tab stepper.
+- **Routing Tab UI/UX & Micro-Interactions (`RoutingPage.tsx`):**
+  - Added cohesive hover, press, and focus-visible feedback across all buttons, a segmented icon mode bar, animated Route Tester results & JSON Preview with `Copied` feedback, rule priority indices (`#1`, `#2`, ...), semantic left color bars & structured condition chips, plus a visual outbound action selector and quick geo-token chips in the Rule Modal.
+- **4-Language i18n Updates:** Added all new translation keys across English (`en`), Persian (`fa`), Russian (`ru`), and Simplified Chinese (`zh`).
+
+### Fixed
+- **Tailwind v4 `.glass-surface` / `.glass-elevated` Cascade (`index.css`):** Moved glass surface utilities into `@layer components` so Tailwind borders and backgrounds cleanly apply to selected and hovered cards.
+- **Concurrent Single Speed Test Isolation (`App.tsx`):** Preserved other in-flight single speed test readouts when clearing metrics for a newly started single test.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
@@ -90,6 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial public release of **C2Ray** (`v0.1.0`): single-binary Go + embedded React 19/TypeScript web control plane for Xray-core and Aether (Cloudflare WARP / MASQUE).
 - Full protocol support (`vless`, `vmess`, `trojan`, `shadowsocks`, `hysteria2`, `wireguard`, `socks`, `http`, `aether`, custom JSON), bidirectional Chain Proxy, Subscriptions, Routing Rules & Route Tester, Observatory Balancers, Auto-Failover, Extra Multi-Port Inbounds, Live Telemetry & Connections, Backup/Restore, Argon2id auth + API tokens, and 4-language i18n UI.
 
+[0.5.0]: https://github.com/poryajp/C2Ray/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/poryajp/C2Ray/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/poryajp/C2Ray/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/poryajp/C2Ray/compare/v0.1.0...v0.2.0

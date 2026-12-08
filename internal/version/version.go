@@ -4,7 +4,7 @@ import "runtime"
 
 var (
 	// Version is the semantic version of c2ray, overridden via -ldflags at build time.
-	Version = "0.4.0-dev"
+	Version = "0.5.0-dev"
 	// Commit is the git commit hash, overridden via -ldflags at build time.
 	Commit = "none"
 	// BuildDate is the UTC build timestamp, overridden via -ldflags at build time.

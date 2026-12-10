@@ -26,10 +26,11 @@ type GenerateOptions struct {
 	FirefoxVPNUpstreamPort int
 	TUNBypassPort          int
 	AssetsDir              string
-	TestOnly             bool
-	TargetOS             string
-	TUNInterfaceOverride string
-	Balancer             *model.BalancerGroup
+	TestOnly               bool
+	TargetOS               string
+	TUNInterfaceOverride   string
+	TUNPhysicalInterface   string
+	Balancer               *model.BalancerGroup
 	BalancerMembers      []model.Profile
 	AllProfiles          map[int64]model.Profile
 	ExtraInbounds        []model.ExtraInbound
@@ -1275,6 +1276,16 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 	} else if settings.Core.HysteriaListenPort <= 0 {
 		settings.Core.HysteriaListenPort = 1829
 	}
+	if opts.DNSTunnelPort > 0 {
+		settings.Core.DNSTunnelListenPort = opts.DNSTunnelPort
+	} else if settings.Core.DNSTunnelListenPort <= 0 {
+		settings.Core.DNSTunnelListenPort = 1839
+	}
+	if opts.FirefoxVPNPort > 0 {
+		settings.Core.FirefoxVPNListenPort = opts.FirefoxVPNPort
+	} else if settings.Core.FirefoxVPNListenPort <= 0 {
+		settings.Core.FirefoxVPNListenPort = 1849
+	}
 	targetOS := strings.ToLower(strings.TrimSpace(opts.TargetOS))
 	if targetOS == "" {
 		targetOS = runtime.GOOS
@@ -1285,6 +1296,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 		b, err := prepareCustomConfig(p.Settings.CustomJSON, opts.APIPort)
 		return b, warnings, err
 	}
+	warnings = append(warnings, detectCompanionCoreConflicts(p, opts)...)
 
 	listenAddr := "127.0.0.1"
 	if settings.Inbounds.AllowLAN {
@@ -1654,6 +1666,10 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 		directOut["streamSettings"] = map[string]any{
 			"sockopt": map[string]any{"mark": settings.TUN.SOFMark},
 		}
+	} else if settings.TUN.Enabled && targetOS == "darwin" && strings.TrimSpace(opts.TUNPhysicalInterface) != "" {
+		directOut["streamSettings"] = map[string]any{
+			"sockopt": map[string]any{"interface": strings.TrimSpace(opts.TUNPhysicalInterface)},
+		}
 	}
 	outbounds = append(outbounds,
 		directOut,
@@ -1857,6 +1873,131 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 
 	b, err := json.MarshalIndent(doc, "", "  ")
 	return b, warnings, err
+}
+
+func detectCompanionCoreConflicts(p model.Profile, opts GenerateOptions) []string {
+	type coreEntry struct {
+		key   string
+		label string
+	}
+	cores := []coreEntry{
+		{key: "aether", label: "Aether"},
+		{key: "psiphon", label: "Psiphon"},
+		{key: "hysteria", label: "Hysteria 2"},
+		{key: "dnstunnel", label: "DNS Tunnel"},
+		{key: "firefoxvpn", label: "Firefox VPN"},
+	}
+
+	classify := func(prof model.Profile) string {
+		if prof.IsCustom || prof.Protocol == "" {
+			return ""
+		}
+		if strings.EqualFold(prof.Protocol, "aether") {
+			return "aether"
+		}
+		if model.IsPsiphonProtocol(prof.Protocol) {
+			return "psiphon"
+		}
+		if model.IsNativeHysteriaProfile(prof) {
+			return "hysteria"
+		}
+		if model.IsDNSTunnelProfile(prof) {
+			return "dnstunnel"
+		}
+		if model.IsFirefoxVPNProtocol(prof.Protocol) {
+			return "firefoxvpn"
+		}
+		return ""
+	}
+
+	collected := make(map[string][]model.Profile, len(cores))
+	seenIDs := make(map[string]map[int64]bool, len(cores))
+	seenZero := make(map[string]map[string]bool, len(cores))
+	for _, c := range cores {
+		seenIDs[c.key] = map[int64]bool{}
+		seenZero[c.key] = map[string]bool{}
+	}
+
+	record := func(prof model.Profile) {
+		key := classify(prof)
+		if key == "" {
+			return
+		}
+		if prof.ID > 0 {
+			if seenIDs[key][prof.ID] {
+				return
+			}
+			seenIDs[key][prof.ID] = true
+		} else {
+			if seenZero[key][prof.Remark] {
+				return
+			}
+			seenZero[key][prof.Remark] = true
+		}
+		collected[key] = append(collected[key], prof)
+	}
+
+	walkChain := func(root model.Profile) {
+		if root.IsCustom || root.Protocol == "" {
+			return
+		}
+		visited := map[int64]bool{}
+		cur := root
+		for depth := 0; depth < 6; depth++ {
+			if cur.ID > 0 {
+				if visited[cur.ID] {
+					break
+				}
+				visited[cur.ID] = true
+			}
+			record(cur)
+			if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
+				break
+			}
+			next, ok := opts.AllProfiles[*cur.Settings.DialerProxyID]
+			if !ok || next.IsCustom {
+				break
+			}
+			cur = next
+		}
+	}
+
+	if opts.Balancer != nil && len(opts.BalancerMembers) > 0 {
+		for _, m := range opts.BalancerMembers {
+			walkChain(m)
+		}
+	} else {
+		walkChain(p)
+	}
+	for _, ex := range opts.ExtraInbounds {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if target, ok := opts.AllProfiles[*ex.TargetProfileID]; ok {
+			walkChain(target)
+		}
+	}
+
+	var warnings []string
+	for _, c := range cores {
+		list := collected[c.key]
+		if len(list) <= 1 {
+			continue
+		}
+		names := make([]string, 0, len(list))
+		for _, prof := range list {
+			name := strings.TrimSpace(prof.Remark)
+			if name == "" {
+				name = fmt.Sprintf("#%d", prof.ID)
+			}
+			names = append(names, fmt.Sprintf("%q", name))
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"Multiple distinct %s profiles (%s) are active/pinned simultaneously; only %q will run on the shared %s core",
+			c.label, strings.Join(names, ", "), list[0].Remark, c.label,
+		))
+	}
+	return warnings
 }
 
 // GenerateTestConfig builds a temporary Xray config mapping each local SOCKS port 1:1 to its profile outbound.

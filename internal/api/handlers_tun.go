@@ -78,6 +78,7 @@ func (s *Server) handleTUNToggle(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		_ = s.tunMgr.Cleanup()
+		s.firefoxvpn.SyncDaemonBypass(r.Context(), "")
 		appSettings.TUN.Enabled = false
 		raw, _ := json.Marshal(appSettings.TUN)
 		if err := s.settings.SetRaw(r.Context(), "tun", raw); err != nil {
@@ -213,6 +214,7 @@ func (s *Server) handleTUNElevate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) rollbackTUN(ctx context.Context, _ interface{}) {
 	_ = s.tunMgr.Cleanup()
+	s.firefoxvpn.SyncDaemonBypass(ctx, "")
 	appSettings, err := s.settings.GetAll(ctx)
 	if err == nil {
 		appSettings.TUN.Enabled = false
@@ -259,7 +261,11 @@ func (s *Server) reapplyTUNAfterAutoRestart() {
 	}
 
 	allProfiles := s.loadProfileMap(ctx)
-	opts := config.GenerateOptions{AllProfiles: allProfiles}
+	extraInbounds := s.loadExtraInbounds(ctx)
+	opts := config.GenerateOptions{
+		AllProfiles:   allProfiles,
+		ExtraInbounds: extraInbounds,
+	}
 
 	s.mu.Lock()
 	balID := s.activeBalancerID
@@ -289,7 +295,9 @@ func (s *Server) reapplyTUNAfterAutoRestart() {
 		bypassIPs = append(bypassIPs, tun.AetherBypassCIDRs()...)
 	}
 	if err := s.applyTUNForSettings(ctx, appSettings.TUN, bypassIPs); err == nil {
-		s.tunMgr.SetBypassPort(selectTUNBypassPort(appSettings, s.proc.APIPort(), s.loadExtraInbounds(ctx)))
+		s.tunMgr.SetBypassPort(selectTUNBypassPort(appSettings, s.proc.APIPort(), extraInbounds))
+		_, _ = s.tunMgr.StartBypassProxy(appSettings.DNS.DirectServers)
+		s.firefoxvpn.SyncDaemonBypass(ctx, s.tunBypassSOCKSURL())
 	}
 }
 
@@ -304,6 +312,14 @@ func (s *Server) resolveTUNBypassIPs(ctx context.Context, target model.Profile, 
 		}
 	} else if target.ID > 0 || target.Address != "" {
 		roots = append(roots, target)
+	}
+	for _, ex := range opts.ExtraInbounds {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if pinned, ok := opts.AllProfiles[*ex.TargetProfileID]; ok {
+			roots = append(roots, pinned)
+		}
 	}
 
 	candidates := make([]string, 0, 8)

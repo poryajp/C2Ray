@@ -576,6 +576,7 @@ export const ru: TranslationDict = {
   "settings.toastTokenCopied": "API-токен скопирован",
   "settings.toastInboundAdded": "Дополнительный Inbound создан и применён",
   "settings.toastInboundAddedWarning": "Inbound добавлен ({warning})",
+  "settings.toastInboundUpdatedWarning": "Inbound обновлён ({warning})",
   "settings.toastInboundEnabled": "Порт :{port} включён",
   "settings.toastInboundDisabled": "Порт :{port} отключён",
   "settings.toastInboundDeleted": "Inbound :{port} удалён",

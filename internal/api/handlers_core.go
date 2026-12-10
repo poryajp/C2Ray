@@ -145,7 +145,7 @@ func (s *Server) handleCoreStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"core": s.proc.Status(), "psiphon": s.psiphon.Status(), "hysteria": s.hysteria.Status(), "dnstunnel": s.dnstunnel.Status(), "firefoxvpn": s.firefoxvpn.Status()})
+	writeJSON(w, http.StatusOK, map[string]any{"core": s.proc.Status(), "aether": s.aether.Status(), "psiphon": s.psiphon.Status(), "hysteria": s.hysteria.Status(), "dnstunnel": s.dnstunnel.Status(), "firefoxvpn": s.firefoxvpn.Status()})
 }
 
 func (s *Server) handleCoreStop(w http.ResponseWriter, _ *http.Request) {
@@ -179,7 +179,7 @@ func (s *Server) handleCoreRestart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"core": s.proc.Status(), "psiphon": s.psiphon.Status(), "hysteria": s.hysteria.Status(), "dnstunnel": s.dnstunnel.Status(), "firefoxvpn": s.firefoxvpn.Status()})
+	writeJSON(w, http.StatusOK, map[string]any{"core": s.proc.Status(), "aether": s.aether.Status(), "psiphon": s.psiphon.Status(), "hysteria": s.hysteria.Status(), "dnstunnel": s.dnstunnel.Status(), "firefoxvpn": s.firefoxvpn.Status()})
 }
 
 type geoUpdateRequest struct {
@@ -351,65 +351,74 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 	}
 
 	xrayInstalled := s.proc.Status().Installed
+	hasEnabledExtra := hasEnabledExtraInbounds(extraInbounds)
 	if opts.Balancer == nil && model.IsStandaloneHysteriaProfile(targetProfile, xrayInstalled) {
 		if !s.hysteria.Status().Installed {
 			return fmt.Errorf("Hysteria 2 core is not installed; download or upload it in the Core tab first")
 		}
-		if !xrayInstalled && (targetProfile.Settings.Hysteria == nil || targetProfile.Settings.Hysteria.RunMode != "standalone") {
-			s.proc.AppendLog("c2ray", "info", "Xray-core is not installed; starting Hysteria 2 in standalone mode")
-		}
-		_ = s.proc.Stop()
-		_ = s.aether.Stop()
-		_ = s.psiphon.Stop()
-		_ = s.dnstunnel.Stop()
-		_ = s.firefoxvpn.Stop()
-		_ = s.tunMgr.Cleanup()
-		s.hub.Broadcast("core_status", s.proc.Status())
-		s.hub.Broadcast("aether_status", s.aether.Status())
-		s.hub.Broadcast("firefoxvpn_status", s.firefoxvpn.Status())
+		if xrayInstalled && hasEnabledExtra {
+			s.proc.AppendLog("c2ray", "info", "enabled extra inbounds require Xray-core router; running Hysteria 2 in bridge mode")
+		} else {
+			if !xrayInstalled && (targetProfile.Settings.Hysteria == nil || targetProfile.Settings.Hysteria.RunMode != "standalone") {
+				s.proc.AppendLog("c2ray", "info", "Xray-core is not installed; starting Hysteria 2 in standalone mode")
+			}
+			_ = s.proc.Stop()
+			_ = s.aether.Stop()
+			_ = s.psiphon.Stop()
+			_ = s.dnstunnel.Stop()
+			_ = s.firefoxvpn.Stop()
+			_ = s.tunMgr.Cleanup()
+			s.hub.Broadcast("core_status", s.proc.Status())
+			s.hub.Broadcast("aether_status", s.aether.Status())
+			s.hub.Broadcast("firefoxvpn_status", s.firefoxvpn.Status())
 
-		hyOpts := hysteria.RunOptions{
-			Mode:             "standalone",
-			ListenPort:       hysteriaPort,
-			Inbounds:         appSettings.Inbounds,
-			CoreSettings:     appSettings.Core,
-			HysteriaDir:      s.cfg.HysteriaDir(),
-			LogLevel:         appSettings.Core.LogLevel,
-			MaterializeCerts: true,
+			hyOpts := hysteria.RunOptions{
+				Mode:             "standalone",
+				ListenPort:       hysteriaPort,
+				Inbounds:         appSettings.Inbounds,
+				CoreSettings:     appSettings.Core,
+				HysteriaDir:      s.cfg.HysteriaDir(),
+				LogLevel:         appSettings.Core.LogLevel,
+				MaterializeCerts: true,
+			}
+			if err := s.hysteria.Start(ctx, targetProfile, hyOpts); err != nil {
+				return err
+			}
+			return nil
 		}
-		if err := s.hysteria.Start(ctx, targetProfile, hyOpts); err != nil {
-			return err
-		}
-		return nil
 	}
 
 	if opts.Balancer == nil && model.IsStandalonePsiphonProfile(targetProfile, xrayInstalled) {
 		if !s.psiphon.Status().Installed {
 			return fmt.Errorf("Psiphon core is not installed; download or upload it in the Core tab first")
 		}
-		if !xrayInstalled && (targetProfile.Settings.Psiphon == nil || targetProfile.Settings.Psiphon.RunMode != "standalone") {
-			s.proc.AppendLog("c2ray", "info", "Xray-core is not installed; starting Psiphon in standalone mode")
-		}
-		_ = s.proc.Stop()
-		_ = s.aether.Stop()
-		_ = s.hysteria.Stop()
-		_ = s.dnstunnel.Stop()
-		_ = s.firefoxvpn.Stop()
-		_ = s.tunMgr.Cleanup()
-		s.hub.Broadcast("core_status", s.proc.Status())
-		s.hub.Broadcast("aether_status", s.aether.Status())
-		s.hub.Broadcast("hysteria_status", s.hysteria.Status())
-		s.hub.Broadcast("dnstunnel_status", s.dnstunnel.Status())
-		s.hub.Broadcast("firefoxvpn_status", s.firefoxvpn.Status())
+		if xrayInstalled && hasEnabledExtra {
+			s.proc.AppendLog("c2ray", "info", "enabled extra inbounds require Xray-core router; running Psiphon in bridge mode")
+		} else {
+			if !xrayInstalled && (targetProfile.Settings.Psiphon == nil || targetProfile.Settings.Psiphon.RunMode != "standalone") {
+				s.proc.AppendLog("c2ray", "info", "Xray-core is not installed; starting Psiphon in standalone mode")
+			}
+			_ = s.proc.Stop()
+			_ = s.aether.Stop()
+			_ = s.hysteria.Stop()
+			_ = s.dnstunnel.Stop()
+			_ = s.firefoxvpn.Stop()
+			_ = s.tunMgr.Cleanup()
+			s.hub.Broadcast("core_status", s.proc.Status())
+			s.hub.Broadcast("aether_status", s.aether.Status())
+			s.hub.Broadcast("hysteria_status", s.hysteria.Status())
+			s.hub.Broadcast("dnstunnel_status", s.dnstunnel.Status())
+			s.hub.Broadcast("firefoxvpn_status", s.firefoxvpn.Status())
 
-		psiOpts := psiphon.RunOptions{
-			Mode:             "standalone",
-			ListenPort:       psiphonPort,
-			Inbounds:         appSettings.Inbounds,
-			PsiphonDir:       s.cfg.PsiphonDir(),
-			MaterializeFiles: true,
+			psiOpts := psiphon.RunOptions{
+				Mode:             "standalone",
+				ListenPort:       psiphonPort,
+				Inbounds:         appSettings.Inbounds,
+				PsiphonDir:       s.cfg.PsiphonDir(),
+				MaterializeFiles: true,
+			}
+			return s.psiphon.Start(ctx, targetProfile, psiOpts)
 		}
-		return s.psiphon.Start(ctx, targetProfile, psiOpts)
 	}
 
 	aetherProf, upstreamProf := config.FindActiveAetherProfile(targetProfile, opts)
@@ -444,8 +453,13 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 		prepared, prepErr := s.tunMgr.Prepare(ctx, appSettings.TUN)
 		if prepErr != nil {
 			s.log.Warn("TUN prepare failed", "err", prepErr)
-		} else if prepared.InterfaceName != "" {
-			opts.TUNInterfaceOverride = prepared.InterfaceName
+		} else {
+			if prepared.InterfaceName != "" {
+				opts.TUNInterfaceOverride = prepared.InterfaceName
+			}
+			if prepared.PhysicalInterface != "" {
+				opts.TUNPhysicalInterface = prepared.PhysicalInterface
+			}
 		}
 		tunBypassIPs = s.resolveTUNBypassIPs(ctx, targetProfile, opts, aetherProf)
 		if runtime.GOOS != "linux" && aetherProf != nil && upstreamProf == nil {
@@ -453,116 +467,123 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 		}
 	}
 
-	cfgBytes, err := config.GenerateMainConfig(targetProfile, appSettings, rules, opts)
+	cfgBytes, warnings, err := config.GenerateMainConfigWithWarnings(targetProfile, appSettings, rules, opts)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		s.proc.AppendLog("c2ray", "warn", w)
+	}
+
+	effAetherPort := aetherPort
+	if aetherProf != nil && aether.NormalizeConfig(*aetherProf).PsiphonMode == "chain" {
+		effAetherPort = aetherPort + 1
+	}
+	plan, err := planCoreStartup(coreStartupSpec{
+		Hysteria:               hyProf,
+		DNSTunnel:              dnsProf,
+		Aether:                 aetherProf,
+		AetherUpstream:         upstreamProf,
+		Psiphon:                psiProf,
+		PsiphonUpstream:        psiUpstreamProf,
+		FirefoxVPN:             ffProf,
+		FirefoxVPNUpstream:     ffUpstreamProf,
+		HysteriaPort:           hysteriaPort,
+		DNSTunnelPort:          dnsTunnelPort,
+		AetherEffectivePort:    effAetherPort,
+		AetherUpstreamPort:     upstreamPort,
+		PsiphonPort:            psiphonPort,
+		PsiphonUpstreamPort:    psiUpstreamPort,
+		FirefoxVPNPort:         ffPort,
+		FirefoxVPNUpstreamPort: ffUpstreamPort,
+		TUNEnabled:             tunEnabled,
+		TUNBypassPort:          tunBypassPort,
+	})
 	if err != nil {
 		return err
 	}
 
 	if hyProf == nil {
 		_ = s.hysteria.Stop()
-	} else {
-		hyOpts := hysteria.RunOptions{
-			Mode:             "bridge",
-			ListenPort:       hysteriaPort,
-			Inbounds:         appSettings.Inbounds,
-			CoreSettings:     appSettings.Core,
-			HysteriaDir:      s.cfg.HysteriaDir(),
-			LogLevel:         appSettings.Core.LogLevel,
-			MaterializeCerts: true,
-		}
-		if appSettings.TUN.Enabled && appSettings.TUN.SOFMark > 0 {
-			hyOpts.SOMark = appSettings.TUN.SOFMark
-		}
-		if err := s.hysteria.Start(ctx, *hyProf, hyOpts); err != nil {
-			return err
-		}
-		waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", hysteriaPort), 2500*time.Millisecond)
 	}
-
 	if dnsProf == nil {
 		_ = s.dnstunnel.Stop()
-	} else {
-		dnsOpts := dnstunnel.RunOptions{
-			ListenPort: dnsTunnelPort,
-			LogLevel:   appSettings.Core.LogLevel,
-		}
-		if appSettings.TUN.Enabled && appSettings.TUN.SOFMark > 0 {
-			dnsOpts.SOMark = appSettings.TUN.SOFMark
-		}
-		if err := s.dnstunnel.Start(ctx, s.resolveDNSTunnelPool(ctx, *dnsProf), dnsOpts); err != nil {
-			if hyProf != nil {
-				_ = s.hysteria.Stop()
-			}
-			return err
-		}
-		waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", dnsTunnelPort), 3500*time.Millisecond)
 	}
-
-	buildAetherOpts := func() aether.RunOptions {
-		ao := aether.RunOptions{
-			ListenPort: aetherPort,
-			ConfigPath: filepath.Join(s.cfg.AetherDir(), aether.BaseConfigFile),
-			LogLevel:   appSettings.Core.LogLevel,
-		}
-		if aetherProf != nil && aether.NormalizeConfig(*aetherProf).PsiphonMode != "" {
-			ao.PsiphonBinPath = s.psiphon.BinPath()
-			ao.PsiphonBindPort = aetherPort + 1
-			ao.PsiphonStateDir = filepath.Join(s.cfg.PsiphonDir(), "aether-state")
-		}
-		return ao
+	if aetherProf == nil {
+		_ = s.aether.Stop()
 	}
-
+	if psiProf == nil {
+		_ = s.psiphon.Stop()
+	}
 	if ffProf == nil && !s.firefoxvpn.Status().DaemonOnly {
 		_ = s.firefoxvpn.Stop()
 	}
 
-	buildFFOpts := func() firefoxvpn.RunOptions {
-		return firefoxvpn.RunOptions{
-			ListenPort: ffPort,
-			APIPort:    ffPort + firefoxvpn.DefaultAPIPortOffset,
-			VerboseLog: strings.EqualFold(appSettings.Core.LogLevel, "debug") || strings.EqualFold(appSettings.Core.LogLevel, "info"),
+	var rollbacks []func()
+	rollbackAll := func() {
+		for i := len(rollbacks) - 1; i >= 0; i-- {
+			rollbacks[i]()
 		}
 	}
 
-	if ffProf != nil {
-		ffOpts := buildFFOpts()
-		ffChainedOverAether := ffUpstreamProf != nil && strings.EqualFold(ffUpstreamProf.Protocol, "aether")
-		ffChainedOverPsiphon := ffUpstreamProf != nil && model.IsPsiphonProtocol(ffUpstreamProf.Protocol)
-		ffChainedOverHysteria := ffUpstreamProf != nil && model.IsNativeHysteriaProfile(*ffUpstreamProf)
-		ffChainedOverDNSTunnel := ffUpstreamProf != nil && model.IsDNSTunnelProfile(*ffUpstreamProf)
-		ffChainedOverXray := ffUpstreamProf != nil && !ffChainedOverAether && !ffChainedOverPsiphon && !ffChainedOverHysteria && !ffChainedOverDNSTunnel
+	runStep := func(step coreStartupStep, effectiveTUNBypassPort int) error {
+		switch step.Core {
+		case coreHysteria:
+			hyOpts := hysteria.RunOptions{
+				Mode:             "bridge",
+				ListenPort:       hysteriaPort,
+				Inbounds:         appSettings.Inbounds,
+				CoreSettings:     appSettings.Core,
+				HysteriaDir:      s.cfg.HysteriaDir(),
+				LogLevel:         appSettings.Core.LogLevel,
+				MaterializeCerts: true,
+			}
+			if step.UseSOMark && appSettings.TUN.SOFMark > 0 {
+				hyOpts.SOMark = appSettings.TUN.SOFMark
+			}
+			if err := s.hysteria.Start(ctx, *hyProf, hyOpts); err != nil {
+				return err
+			}
+			rollbacks = append(rollbacks, func() { _ = s.hysteria.Stop() })
 
-		switch {
-		case ffChainedOverAether && aetherProf != nil:
-			_ = s.psiphon.Stop()
-			aetherOpts := buildAetherOpts()
-			if appSettings.TUN.Enabled && appSettings.TUN.SOFMark > 0 {
+		case coreDNSTunnel:
+			dnsOpts := dnstunnel.RunOptions{
+				ListenPort: dnsTunnelPort,
+				LogLevel:   appSettings.Core.LogLevel,
+			}
+			if step.UseSOMark && appSettings.TUN.SOFMark > 0 {
+				dnsOpts.SOMark = appSettings.TUN.SOFMark
+			}
+			if err := s.dnstunnel.Start(ctx, s.resolveDNSTunnelPool(ctx, *dnsProf), dnsOpts); err != nil {
+				return err
+			}
+			rollbacks = append(rollbacks, func() { _ = s.dnstunnel.Stop() })
+
+		case coreAether:
+			aetherOpts := aether.RunOptions{
+				ListenPort:  aetherPort,
+				ConfigPath:  filepath.Join(s.cfg.AetherDir(), aether.BaseConfigFile),
+				LogLevel:    appSettings.Core.LogLevel,
+				UpstreamURL: step.UpstreamURL,
+			}
+			if aether.NormalizeConfig(*aetherProf).PsiphonMode != "" {
+				aetherOpts.PsiphonBinPath = s.psiphon.BinPath()
+				aetherOpts.PsiphonBindPort = aetherPort + 1
+				aetherOpts.PsiphonStateDir = filepath.Join(s.cfg.PsiphonDir(), "aether-state")
+			}
+			if step.UseSOMark && appSettings.TUN.SOFMark > 0 {
 				aetherOpts.SOMark = appSettings.TUN.SOFMark
 			}
 			if err := s.aether.Start(ctx, *aetherProf, aetherOpts); err != nil {
 				return err
 			}
-			effAetherPort := aetherPort
-			if aether.NormalizeConfig(*aetherProf).PsiphonMode == "chain" {
-				effAetherPort = aetherPort + 1
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", effAetherPort), 5*time.Second)
-			ffOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", effAetherPort)
-			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
-				_ = s.aether.Stop()
-				return err
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.firefoxvpn.Stop()
-				_ = s.aether.Stop()
-				return err
-			}
+			rollbacks = append(rollbacks, func() { _ = s.aether.Stop() })
 
-		case ffChainedOverPsiphon && psiProf != nil:
-			_ = s.aether.Stop()
+		case corePsiphon:
 			psiOpts := psiphon.RunOptions{
 				Mode:             "bridge",
 				ListenPort:       psiphonPort,
+				UpstreamURL:      step.UpstreamURL,
 				Inbounds:         appSettings.Inbounds,
 				PsiphonDir:       s.cfg.PsiphonDir(),
 				MaterializeFiles: true,
@@ -570,280 +591,88 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 			if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
 				return err
 			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", psiphonPort), 5*time.Second)
-			ffOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", psiphonPort)
-			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
-				_ = s.psiphon.Stop()
-				return err
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.firefoxvpn.Stop()
-				_ = s.psiphon.Stop()
-				return err
-			}
+			rollbacks = append(rollbacks, func() { _ = s.psiphon.Stop() })
 
-		case ffChainedOverHysteria:
-			_ = s.aether.Stop()
-			_ = s.psiphon.Stop()
-			ffOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", hysteriaPort)
+		case coreFirefoxVPN:
+			upstreamURL := step.UpstreamURL
+			if step.UseTUNBypassProxy && effectiveTUNBypassPort > 0 {
+				upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", effectiveTUNBypassPort)
+			}
+			ffOpts := firefoxvpn.RunOptions{
+				ListenPort:  ffPort,
+				APIPort:     ffPort + firefoxvpn.DefaultAPIPortOffset,
+				UpstreamURL: upstreamURL,
+				VerboseLog:  strings.EqualFold(appSettings.Core.LogLevel, "debug") || strings.EqualFold(appSettings.Core.LogLevel, "info"),
+			}
 			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
 				return err
 			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.firefoxvpn.Stop()
-				return err
-			}
-
-		case ffChainedOverDNSTunnel:
-			_ = s.aether.Stop()
-			_ = s.psiphon.Stop()
-			ffOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", dnsTunnelPort)
-			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
-				return err
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.firefoxvpn.Stop()
-				return err
-			}
-
-		case ffChainedOverXray:
-			_ = s.aether.Stop()
-			_ = s.psiphon.Stop()
-			ffOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", ffUpstreamPort)
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", ffUpstreamPort), 2500*time.Millisecond)
-			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
-				_ = s.proc.Stop()
-				return err
-			}
-
-		case tunEnabled && tunBypassPort > 0:
-			_ = s.aether.Stop()
-			_ = s.psiphon.Stop()
-			ffOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", tunBypassPort)
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", tunBypassPort), 2500*time.Millisecond)
-			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
-				_ = s.proc.Stop()
-				return err
-			}
-
-		default:
-			// Direct Firefox VPN (or Xray / Aether / Psiphon chained OVER Firefox VPN):
-			// Start Firefox VPN first so 127.0.0.1:<ffPort> is ready.
-			if err := s.firefoxvpn.Start(ctx, *ffProf, ffOpts); err != nil {
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", ffPort), 5*time.Second)
-
-			if psiProf != nil && psiUpstreamProf != nil && model.IsFirefoxVPNProtocol(psiUpstreamProf.Protocol) {
-				psiOpts := psiphon.RunOptions{
-					Mode:             "bridge",
-					ListenPort:       psiphonPort,
-					UpstreamURL:      fmt.Sprintf("socks5://127.0.0.1:%d", ffPort),
-					Inbounds:         appSettings.Inbounds,
-					PsiphonDir:       s.cfg.PsiphonDir(),
-					MaterializeFiles: true,
-				}
-				if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
-					_ = s.firefoxvpn.Stop()
-					return err
-				}
-			} else {
-				_ = s.psiphon.Stop()
-			}
-
-			if aetherProf != nil && upstreamProf != nil && model.IsFirefoxVPNProtocol(upstreamProf.Protocol) {
-				aetherOpts := buildAetherOpts()
-				aetherOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", ffPort)
-				if err := s.aether.Start(ctx, *aetherProf, aetherOpts); err != nil {
-					_ = s.psiphon.Stop()
-					_ = s.firefoxvpn.Stop()
-					return err
-				}
-			} else {
-				_ = s.aether.Stop()
-			}
-
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.aether.Stop()
-				_ = s.psiphon.Stop()
-				_ = s.firefoxvpn.Stop()
-				return err
-			}
+			rollbacks = append(rollbacks, func() { _ = s.firefoxvpn.Stop() })
 		}
-	} else if psiProf != nil {
-		psiOpts := psiphon.RunOptions{
-			Mode:             "bridge",
-			ListenPort:       psiphonPort,
-			Inbounds:         appSettings.Inbounds,
-			PsiphonDir:       s.cfg.PsiphonDir(),
-			MaterializeFiles: true,
+
+		if step.WaitListenPort > 0 {
+			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", step.WaitListenPort), step.WaitListenTimeout)
 		}
-		switch {
-		case psiUpstreamProf != nil && strings.EqualFold(psiUpstreamProf.Protocol, "aether"):
-			// Psiphon chained OVER Aether: start Aether first, then Psiphon, then Xray.
-			aetherOpts := buildAetherOpts()
-			if appSettings.TUN.Enabled && appSettings.TUN.SOFMark > 0 {
-				aetherOpts.SOMark = appSettings.TUN.SOFMark
-			}
-			if err := s.aether.Start(ctx, *aetherProf, aetherOpts); err != nil {
-				return err
-			}
-			effAetherPort := aetherPort
-			if aether.NormalizeConfig(*aetherProf).PsiphonMode == "chain" {
-				effAetherPort = aetherPort + 1
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", effAetherPort), 5*time.Second)
-			psiOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", effAetherPort)
-			if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
-				_ = s.aether.Stop()
-				return err
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.psiphon.Stop()
-				_ = s.aether.Stop()
-				return err
-			}
+		return nil
+	}
 
-		case psiUpstreamProf != nil && (model.IsNativeHysteriaProfile(*psiUpstreamProf) || model.IsDNSTunnelProfile(*psiUpstreamProf)):
-			// Psiphon chained OVER Hysteria2 or DNSTunnel (already started above): start Psiphon, then Xray.
-			if model.IsNativeHysteriaProfile(*psiUpstreamProf) {
-				psiOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", hysteriaPort)
-			} else {
-				psiOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", dnsTunnelPort)
-			}
-			if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
-				return err
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.psiphon.Stop()
-				return err
-			}
-
-		case psiUpstreamProf != nil:
-			// Psiphon chained OVER Xray outbound (VLESS/VMess/Trojan/SS/SOCKS/HTTP/WireGuard-WARP):
-			// Start Xray FIRST so psiphon-upstream-in is listening before Psiphon dials UpstreamProxyURL.
-			_ = s.aether.Stop()
-			psiOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", psiUpstreamPort)
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", psiUpstreamPort), 2500*time.Millisecond)
-			if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
-				_ = s.proc.Stop()
-				return err
-			}
-
-		case tunEnabled && tunBypassPort > 0:
-			// Direct Psiphon with TUN enabled: start Xray FIRST so tun-bypass-in routes Psiphon around TUN.
-			_ = s.aether.Stop()
-			psiOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", tunBypassPort)
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", tunBypassPort), 2500*time.Millisecond)
-			if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
-				_ = s.proc.Stop()
-				return err
-			}
-
-		default:
-			// Direct Psiphon (standalone bridge, or Xray/Aether chained OVER Psiphon):
-			// Start Psiphon FIRST, then Aether (if Aether chains over Psiphon), then Xray.
-			if err := s.psiphon.Start(ctx, *psiProf, psiOpts); err != nil {
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", psiphonPort), 5*time.Second)
-			if aetherProf != nil {
-				aetherOpts := buildAetherOpts()
-				if upstreamProf != nil && model.IsPsiphonProtocol(upstreamProf.Protocol) {
-					aetherOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", psiphonPort)
-				} else if upstreamProf != nil {
-					aetherOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", upstreamPort)
-				}
-				if err := s.aether.Start(ctx, *aetherProf, aetherOpts); err != nil {
-					_ = s.psiphon.Stop()
-					return err
-				}
-			} else {
-				_ = s.aether.Stop()
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.aether.Stop()
-				_ = s.psiphon.Stop()
-				return err
-			}
-		}
-	} else if aetherProf == nil {
-		_ = s.psiphon.Stop()
-		_ = s.aether.Stop()
-		if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-			if hyProf != nil {
-				_ = s.hysteria.Stop()
-			}
-			if dnsProf != nil {
-				_ = s.dnstunnel.Stop()
-			}
+	for _, step := range plan.PreXray {
+		if err := runStep(step, 0); err != nil {
+			rollbackAll()
 			return err
 		}
-	} else {
-		_ = s.psiphon.Stop()
-		aetherOpts := buildAetherOpts()
+	}
 
-		// Bidirectional chaining order:
-		// - When Aether chains over an upstream Xray server (dialer_proxy_id), start Xray FIRST so
-		//   aether-upstream-in (127.0.0.1:<upstreamPort>) is listening before Aether dials --upstream.
-		// - Otherwise start Aether FIRST (with Linux TUN SO_MARK if TUN is enabled) and then start Xray.
-		if upstreamProf != nil {
-			aetherOpts.UpstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", upstreamPort)
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				if hyProf != nil {
-					_ = s.hysteria.Stop()
-				}
-				return err
-			}
-			waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", upstreamPort), 2500*time.Millisecond)
-			if err := s.aether.Start(ctx, *aetherProf, aetherOpts); err != nil {
-				_ = s.proc.Stop()
-				if hyProf != nil {
-					_ = s.hysteria.Stop()
-				}
-				return err
-			}
-		} else {
-			if appSettings.TUN.Enabled && appSettings.TUN.SOFMark > 0 {
-				aetherOpts.SOMark = appSettings.TUN.SOFMark
-			}
-			if err := s.aether.Start(ctx, *aetherProf, aetherOpts); err != nil {
-				if hyProf != nil {
-					_ = s.hysteria.Stop()
-				}
-				return err
-			}
-			if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
-				_ = s.aether.Stop()
-				if hyProf != nil {
-					_ = s.hysteria.Stop()
-				}
-				return err
-			}
+	if err := s.proc.Start(ctx, cfgBytes, activeID, activeRemark); err != nil {
+		rollbackAll()
+		return err
+	}
+	rollbacks = append(rollbacks, func() { _ = s.proc.Stop() })
+
+	for _, port := range plan.XrayWaitPorts {
+		waitLoopbackListening(ctx, fmt.Sprintf("127.0.0.1:%d", port), 2500*time.Millisecond)
+	}
+
+	effectiveTUNBypassPort := tunBypassPort
+	if plan.NeedTUNBypassProxy && tunBypassPort > 0 {
+		s.tunMgr.SetBypassPort(tunBypassPort)
+		bp, _ := s.tunMgr.StartBypassProxy(appSettings.DNS.DirectServers)
+		if bp > 0 {
+			effectiveTUNBypassPort = bp
+		}
+		rollbacks = append(rollbacks, func() { s.tunMgr.StopBypassProxy() })
+	}
+
+	for _, step := range plan.PostXray {
+		if err := runStep(step, effectiveTUNBypassPort); err != nil {
+			rollbackAll()
+			return err
 		}
 	}
 
 	if !tunEnabled {
 		_ = s.tunMgr.Cleanup()
+		s.firefoxvpn.SyncDaemonBypass(ctx, "")
 		return nil
 	}
 	if err := s.applyTUNForSettings(ctx, appSettings.TUN, tunBypassIPs); err != nil {
 		return err
 	}
 	s.tunMgr.SetBypassPort(tunBypassPort)
+	_, _ = s.tunMgr.StartBypassProxy(appSettings.DNS.DirectServers)
+	if ffProf == nil {
+		s.firefoxvpn.SyncDaemonBypass(ctx, s.tunBypassSOCKSURL())
+	}
 	return nil
+}
+
+func hasEnabledExtraInbounds(inbounds []model.ExtraInbound) bool {
+	for _, ex := range inbounds {
+		if ex.Enabled && ex.Port >= 1 && ex.Port <= 65535 {
+			return true
+		}
+	}
+	return false
 }
 
 func selectTUNBypassPort(appSettings model.AppSettings, apiPort int, extraInbounds []model.ExtraInbound) int {

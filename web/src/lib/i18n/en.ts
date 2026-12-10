@@ -574,6 +574,7 @@ export const en = {
   "settings.toastTokenCopied": "API token copied",
   "settings.toastInboundAdded": "Extra inbound created & applied",
   "settings.toastInboundAddedWarning": "Inbound added ({warning})",
+  "settings.toastInboundUpdatedWarning": "Inbound updated ({warning})",
   "settings.toastInboundEnabled": "Enabled :{port}",
   "settings.toastInboundDisabled": "Disabled :{port}",
   "settings.toastInboundDeleted": "Deleted inbound :{port}",

@@ -413,7 +413,7 @@ func TestManagerHotApplyCountrySwitchAndProbe(t *testing.T) {
 	ctx := context.Background()
 
 	// EnsureDaemon adopts the running daemon without error.
-	c, err := mgr.EnsureDaemon(ctx, apiPort-1)
+	c, err := mgr.EnsureDaemon(ctx, apiPort-1, "")
 	if err != nil || c == nil {
 		t.Fatalf("EnsureDaemon failed: %v", err)
 	}
@@ -438,5 +438,75 @@ func TestManagerHotApplyCountrySwitchAndProbe(t *testing.T) {
 	}
 	if snap := mgr.Status(); !snap.Running || snap.ActiveProfileID != 42 || snap.Selection != "DE" {
 		t.Fatalf("unexpected manager status after hot-apply: %+v", snap)
+	}
+}
+
+func TestEnsureDaemonAndSyncDaemonBypass(t *testing.T) {
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	dataDir := filepath.Join(tmp, "firefoxvpn")
+	tmpDir := filepath.Join(tmp, "tmp")
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(dataDir, 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, BinaryName()), []byte("fake"), 0o755)
+	_ = os.WriteFile(filepath.Join(dataDir, "local-api.token"), []byte("tok"), 0o600)
+
+	curSettings := DefaultDaemonConfig(DefaultListenPort, DefaultListenPort+1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(DaemonStatusView{
+			UpstreamProxy: func() string {
+				if curSettings.Network.UpstreamProxyEnabled {
+					return curSettings.Network.UpstreamProxy
+				}
+				return ""
+			}(),
+			DataDir: dataDir,
+			State:   DaemonState{Phase: "idle"},
+		})
+	})
+	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(DaemonSettingsView{
+			Config:  curSettings,
+			DataDir: dataDir,
+		})
+	})
+	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Config DaemonConfig `json:"config"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		curSettings = body.Config
+		_ = json.NewEncoder(w).Encode(UpdateSettingsResult{Saved: true, ProxyRestarted: false})
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	_, portStr, err := net.SplitHostPort(ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiPort, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := NewManager(binDir, dataDir, tmpDir, nil)
+	ctx := context.Background()
+
+	// 1. EnsureDaemon with active TUN bypass URL sets network.upstream_proxy and disables built-in WARP.
+	c, err := mgr.EnsureDaemon(ctx, apiPort-1, "socks5://127.0.0.1:41823")
+	if err != nil || c == nil {
+		t.Fatalf("EnsureDaemon with bypass failed: %v", err)
+	}
+	if !curSettings.Network.UpstreamProxyEnabled || curSettings.Network.UpstreamProxy != "127.0.0.1:41823" ||
+		curSettings.Network.UpstreamProxyType != "socks5" || curSettings.Network.WarpEnabled {
+		t.Fatalf("unexpected network settings after TUN bypass EnsureDaemon: %+v", curSettings.Network)
+	}
+
+	// 2. SyncDaemonBypass("") clears upstream proxy and restores built-in WARP when TUN stops.
+	mgr.SyncDaemonBypass(ctx, "")
+	if curSettings.Network.UpstreamProxyEnabled || curSettings.Network.UpstreamProxy != "" || !curSettings.Network.WarpEnabled {
+		t.Fatalf("expected bypass cleared and WarpEnabled restored, got: %+v", curSettings.Network)
 	}
 }

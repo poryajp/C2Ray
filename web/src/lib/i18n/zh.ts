@@ -576,6 +576,7 @@ export const zh: TranslationDict = {
   "settings.toastTokenCopied": "API 令牌已复制",
   "settings.toastInboundAdded": "扩展入站已创建并应用",
   "settings.toastInboundAddedWarning": "已添加入站 ({warning})",
+  "settings.toastInboundUpdatedWarning": "入站已更新 ({warning})",
   "settings.toastInboundEnabled": "已开启 :{port}",
   "settings.toastInboundDisabled": "已关闭 :{port}",
   "settings.toastInboundDeleted": "已删除入站 :{port}",

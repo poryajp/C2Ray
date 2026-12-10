@@ -188,8 +188,8 @@ func aetherBypassRunOpts(bypass tun.BypassInfo) (upstreamURL string, soMark int)
 	if runtime.GOOS == "linux" {
 		return "", bypass.SOMark
 	}
-	if bypass.SOCKSPort > 0 {
-		return fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort), 0
+	if bypassPort := bypass.EffectiveSOCKSPort(); bypassPort > 0 {
+		return fmt.Sprintf("socks5://127.0.0.1:%d", bypassPort), 0
 	}
 	return "", 0
 }
@@ -1550,8 +1550,10 @@ func (r *Runner) testSinglePsiphonProfile(
 			}
 		}
 	}
-	if upstreamURL == "" && bypass.Active && bypass.SOCKSPort > 0 {
-		upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
+	if upstreamURL == "" && bypass.Active {
+		if bypassPort := bypass.EffectiveSOCKSPort(); bypassPort > 0 {
+			upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypassPort)
+		}
 	}
 
 	ports, err := allocateFreePorts(1)
@@ -1688,8 +1690,10 @@ func (r *Runner) testXrayOverPsiphonProfile(
 		seedPsiphonTestDB(psiphonDir, testStateDir)
 
 		var upstreamURL string
-		if bypass.Active && bypass.SOCKSPort > 0 {
-			upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
+		if bypass.Active {
+			if bypassPort := bypass.EffectiveSOCKSPort(); bypassPort > 0 {
+				upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypassPort)
+			}
 		}
 		cfgStr, entriesPath, _, err := psiphon.BuildConfig(*relay, psiphon.RunOptions{
 			Mode:             "bridge",
@@ -2905,8 +2909,10 @@ func (r *Runner) testSingleFirefoxVPNProfile(
 			}
 		}
 	}
-	if upstreamURL == "" && bypass.Active && bypass.SOCKSPort > 0 {
-		upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
+	if upstreamURL == "" && bypass.Active {
+		if bypassPort := bypass.EffectiveSOCKSPort(); bypassPort > 0 {
+			upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypassPort)
+		}
 	}
 
 	ports, err := allocateFreePorts(2)
@@ -3033,8 +3039,10 @@ func (r *Runner) testXrayOverFirefoxVPNProfile(
 		existingCfg := copyFirefoxVPNSeed(ffDir, testDir)
 
 		var upstreamURL string
-		if bypass.Active && bypass.SOCKSPort > 0 {
-			upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypass.SOCKSPort)
+		if bypass.Active {
+			if bypassPort := bypass.EffectiveSOCKSPort(); bypassPort > 0 {
+				upstreamURL = fmt.Sprintf("socks5://127.0.0.1:%d", bypassPort)
+			}
 		}
 		cfg, _ := firefoxvpn.BuildDaemonConfig(existingCfg, *relay, firefoxvpn.RunOptions{
 			ListenPort:  ffPort,

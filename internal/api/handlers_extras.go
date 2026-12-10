@@ -153,7 +153,7 @@ func (s *Server) handleInboundCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var warning string
-	if s.proc.Status().Running {
+	if s.isProxyRunning() {
 		if err := s.startActiveConfiguration(r.Context()); err != nil {
 			warning = err.Error()
 		}
@@ -183,7 +183,7 @@ func (s *Server) handleInboundUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var warning string
-	if s.proc.Status().Running {
+	if s.isProxyRunning() {
 		if err := s.startActiveConfiguration(r.Context()); err != nil {
 			warning = err.Error()
 		}
@@ -201,10 +201,13 @@ func (s *Server) handleInboundDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
-	if s.proc.Status().Running {
-		_ = s.startActiveConfiguration(r.Context())
+	var warning string
+	if s.isProxyRunning() {
+		if err := s.startActiveConfiguration(r.Context()); err != nil {
+			warning = err.Error()
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "warning": warning})
 }
 
 // --- Live Connections Inspector (RAM-only) ---

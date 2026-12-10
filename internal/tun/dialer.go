@@ -60,6 +60,34 @@ func collectDirectDNSAddrs(directDNS []string) []string {
 	return addrs
 }
 
+func isUsableResolvedIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	// Reject Xray FakeDNS pool (198.18.0.0/15) if OS DNS ever leaks into resolver.
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+		return false
+	}
+	return true
+}
+
+func firstUsableResolvedIP(ips []net.IPAddr, host string) (string, error) {
+	for _, entry := range ips {
+		if isUsableResolvedIP(entry.IP) && entry.IP.To4() != nil {
+			return entry.IP.String(), nil
+		}
+	}
+	for _, entry := range ips {
+		if isUsableResolvedIP(entry.IP) {
+			return entry.IP.String(), nil
+		}
+	}
+	return "", fmt.Errorf("no IP addresses resolved for %s", host)
+}
+
 func resolveHostViaSOCKS5(ctx context.Context, socksPort int, host string, directDNS []string) (string, error) {
 	dialer, err := proxy.SOCKS5("tcp", fmt.Sprintf("127.0.0.1:%d", socksPort), nil, proxy.Direct)
 	if err != nil {
@@ -99,17 +127,7 @@ func resolveHostViaSOCKS5(ctx context.Context, socksPort int, host string, direc
 	if err != nil {
 		return "", err
 	}
-	for _, entry := range ips {
-		if entry.IP != nil && entry.IP.To4() != nil {
-			return entry.IP.String(), nil
-		}
-	}
-	for _, entry := range ips {
-		if entry.IP != nil {
-			return entry.IP.String(), nil
-		}
-	}
-	return "", fmt.Errorf("no IP addresses resolved for %s", host)
+	return firstUsableResolvedIP(ips, host)
 }
 
 func resolveHostDirect(ctx context.Context, host string, info BypassInfo, directDNS []string) (string, error) {
@@ -148,17 +166,7 @@ func resolveHostDirect(ctx context.Context, host string, info BypassInfo, direct
 	if err != nil {
 		return "", err
 	}
-	for _, entry := range ips {
-		if entry.IP != nil && entry.IP.To4() != nil {
-			return entry.IP.String(), nil
-		}
-	}
-	for _, entry := range ips {
-		if entry.IP != nil {
-			return entry.IP.String(), nil
-		}
-	}
-	return "", fmt.Errorf("no IP addresses resolved for %s", host)
+	return firstUsableResolvedIP(ips, host)
 }
 
 // DialBypassTCP connects to addr while bypassing an active TUN interface and measures the TCP handshake RTT.

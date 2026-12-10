@@ -8,8 +8,10 @@ import (
 
 	"c2ray/internal/aether"
 	"c2ray/internal/dnstunnel"
+	"c2ray/internal/firefoxvpn"
 	"c2ray/internal/hysteria"
 	"c2ray/internal/model"
+	"c2ray/internal/psiphon"
 	"c2ray/internal/store"
 	"c2ray/internal/xray/config"
 )
@@ -136,9 +138,21 @@ func (s *Server) handleConfigPreview(w http.ResponseWriter, r *http.Request) {
 	if aetherPort <= 0 {
 		aetherPort = aether.DefaultListenPort
 	}
+	psiphonPort := appSettings.Core.PsiphonListenPort
+	if psiphonPort <= 0 {
+		psiphonPort = psiphon.DefaultListenPort
+	}
 	hysteriaPort := appSettings.Core.HysteriaListenPort
 	if hysteriaPort <= 0 {
 		hysteriaPort = hysteria.DefaultListenPort
+	}
+	dnsTunnelPort := appSettings.Core.DNSTunnelListenPort
+	if dnsTunnelPort <= 0 {
+		dnsTunnelPort = dnstunnel.DefaultListenPort
+	}
+	ffPort := appSettings.Core.FirefoxVPNListenPort
+	if ffPort <= 0 {
+		ffPort = firefoxvpn.DefaultListenPort
 	}
 	extraInbounds := s.loadExtraInbounds(r.Context())
 	var tunBypassPort int
@@ -146,14 +160,19 @@ func (s *Server) handleConfigPreview(w http.ResponseWriter, r *http.Request) {
 		tunBypassPort = selectTUNBypassPort(appSettings, s.proc.APIPort(), extraInbounds)
 	}
 	opts := config.GenerateOptions{
-		APIPort:            s.proc.APIPort(),
-		AetherPort:         aetherPort,
-		AetherUpstreamPort: aetherPort + 3,
-		HysteriaPort:       hysteriaPort,
-		TUNBypassPort:      tunBypassPort,
-		AssetsDir:          s.cfg.AssetsDir(),
-		AllProfiles:        s.loadProfileMap(r.Context()),
-		ExtraInbounds:      extraInbounds,
+		APIPort:                s.proc.APIPort(),
+		AetherPort:             aetherPort,
+		AetherUpstreamPort:     aetherPort + 3,
+		PsiphonPort:            psiphonPort,
+		PsiphonUpstreamPort:    psiphonPort + 3,
+		HysteriaPort:           hysteriaPort,
+		DNSTunnelPort:          dnsTunnelPort,
+		FirefoxVPNPort:         ffPort,
+		FirefoxVPNUpstreamPort: ffPort + 3,
+		TUNBypassPort:          tunBypassPort,
+		AssetsDir:              s.cfg.AssetsDir(),
+		AllProfiles:            s.loadProfileMap(r.Context()),
+		ExtraInbounds:          extraInbounds,
 	}
 
 	var targetProfile model.Profile

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1070,5 +1071,97 @@ func TestLoopbackAuthBypassAndProxySafety(t *testing.T) {
 	handler.ServeHTTP(res, req)
 	if res.Code != http.StatusUnauthorized {
 		t.Fatalf("invalid bearer from loopback = %d, want 401", res.Code)
+	}
+}
+
+func TestConfigPreviewWithMultiCoreExtraInbounds(t *testing.T) {
+	handler := setupTestServer(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewBufferString(`{"password":"secret123"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("setup = %d", res.Code)
+	}
+	cookie := res.Result().Cookies()[0]
+
+	createProfile := func(body string) int64 {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/profiles", bytes.NewBufferString(body))
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create profile = %d: %s", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Profile struct {
+				ID int64 `json:"id"`
+			} `json:"profile"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Profile.ID
+	}
+
+	vlessID := createProfile(`{"remark":"VLESS Active","protocol":"vless","address":"v.example.com","port":443,"settings":{"uuid":"11111111-1111-1111-1111-111111111111"}}`)
+	aetherID := createProfile(`{"remark":"Aether Pinned","protocol":"aether","settings":{"aether":{"protocol":"masque","transport":"h2"}}}`)
+	ffID := createProfile(`{"remark":"FF Pinned","protocol":"firefoxvpn","settings":{"firefoxvpn":{"selection_mode":"fastest"}}}`)
+
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/profiles/%d/activate", vlessID), nil)
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("activate = %d: %s", res.Code, res.Body.String())
+	}
+
+	createInbound := func(port int, targetID int64) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"remark":"port-%d","enabled":true,"protocol":"socks","listen":"0.0.0.0","port":%d,"udp":true,"sniffing":true,"target_profile_id":%d}`, port, port, targetID)
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/inbounds", bytes.NewBufferString(payload))
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create inbound = %d: %s", w.Code, w.Body.String())
+		}
+	}
+	createInbound(2201, aetherID)
+	createInbound(2202, ffID)
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/config/preview", nil)
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("config/preview = %d: %s", res.Code, res.Body.String())
+	}
+	var previewResp struct {
+		JSON     string   `json:"json"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &previewResp); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(previewResp.JSON), &doc); err != nil {
+		t.Fatal(err)
+	}
+	wantAetherTag := fmt.Sprintf("pinned-%d", aetherID)
+	wantFFTag := fmt.Sprintf("pinned-%d", ffID)
+	gotPorts := map[string]int{}
+	for _, obRaw := range doc["outbounds"].([]any) {
+		ob := obRaw.(map[string]any)
+		tag, _ := ob["tag"].(string)
+		if tag == wantAetherTag || tag == wantFFTag {
+			servers := ob["settings"].(map[string]any)["servers"].([]any)
+			gotPorts[tag] = int(servers[0].(map[string]any)["port"].(float64))
+		}
+	}
+	if gotPorts[wantAetherTag] != 1819 || gotPorts[wantFFTag] != 1849 {
+		t.Fatalf("expected pinned Aether=1819 and FirefoxVPN=1849, got %v", gotPorts)
 	}
 }

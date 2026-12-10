@@ -53,6 +53,16 @@ type BypassInfo struct {
 	PhysicalIfIndex   uint32
 	PhysicalGateway   string
 	SOCKSPort         int
+	ResolveSOCKSPort  int
+}
+
+// EffectiveSOCKSPort returns the DNS-resolving physical-layer bypass SOCKS5 port when running,
+// falling back to the raw Xray tun-bypass-in SOCKSPort.
+func (b BypassInfo) EffectiveSOCKSPort() int {
+	if b.ResolveSOCKSPort > 0 {
+		return b.ResolveSOCKSPort
+	}
+	return b.SOCKSPort
 }
 
 // WintunInstallOptions controls how wintun.dll is downloaded and verified on Windows.
@@ -265,6 +275,7 @@ type Manager struct {
 	routeTable      int
 	soMark          int
 	bypassPort      int
+	bypassProxy     *bypassSOCKSProxy
 	binDir          string
 	tmpDir          string
 	xrayVersionFn   func() string
@@ -397,6 +408,45 @@ func (m *Manager) SetBypassPort(port int) {
 	m.mu.Unlock()
 }
 
+// StartBypassProxy starts the DNS-safe physical-layer bypass SOCKS5 bridge (reusing any already-running instance).
+func (m *Manager) StartBypassProxy(directDNS []string) (int, error) {
+	m.mu.Lock()
+	if m.bypassProxy != nil && m.bypassProxy.Port() > 0 {
+		port := m.bypassProxy.Port()
+		m.mu.Unlock()
+		return port, nil
+	}
+	m.mu.Unlock()
+
+	p, err := newBypassSOCKSProxy(m, directDNS)
+	if err != nil {
+		return 0, err
+	}
+
+	m.mu.Lock()
+	if m.bypassProxy != nil && m.bypassProxy.Port() > 0 {
+		port := m.bypassProxy.Port()
+		m.mu.Unlock()
+		_ = p.Close()
+		return port, nil
+	}
+	m.bypassProxy = p
+	port := p.Port()
+	m.mu.Unlock()
+	return port, nil
+}
+
+// StopBypassProxy closes the DNS-safe physical-layer bypass SOCKS5 bridge if running.
+func (m *Manager) StopBypassProxy() {
+	m.mu.Lock()
+	p := m.bypassProxy
+	m.bypassProxy = nil
+	m.mu.Unlock()
+	if p != nil {
+		_ = p.Close()
+	}
+}
+
 // Prepared returns a snapshot of the most recent pre-TUN host networking info.
 func (m *Manager) Prepared() PreparedInfo {
 	m.mu.Lock()
@@ -419,6 +469,10 @@ func (m *Manager) BypassInfo() BypassInfo {
 	if m.active && mark <= 0 {
 		mark = 255
 	}
+	var resolvePort int
+	if m.bypassProxy != nil {
+		resolvePort = m.bypassProxy.Port()
+	}
 	return BypassInfo{
 		Active:            m.active,
 		SOMark:            mark,
@@ -426,6 +480,7 @@ func (m *Manager) BypassInfo() BypassInfo {
 		PhysicalIfIndex:   phys.PhysicalIfIndex,
 		PhysicalGateway:   phys.PhysicalGateway,
 		SOCKSPort:         m.bypassPort,
+		ResolveSOCKSPort:  resolvePort,
 	}
 }
 
@@ -482,6 +537,7 @@ func (m *Manager) Setup(ctx context.Context, cfg model.TUNSettings, serverIPs []
 
 // Cleanup removes any TUN policy rules, bypass routes, and DNS overrides installed by c2ray.
 func (m *Manager) Cleanup() error {
+	m.StopBypassProxy()
 	m.mu.Lock()
 	fn := m.cleanupOverride
 	m.mu.Unlock()

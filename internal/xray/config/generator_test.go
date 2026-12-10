@@ -2,8 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"c2ray/internal/model"
@@ -1282,5 +1284,196 @@ func TestGenerateMainConfigFirefoxVPNAndChains(t *testing.T) {
 	}
 	if !foundRule {
 		t.Fatalf("expected routing rule firefoxvpn-upstream-in -> firefoxvpn-upstream-out")
+	}
+}
+
+func TestGenerateMainConfigDarwinTUNPhysicalInterface(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.TUN.Enabled = true
+	p := model.Profile{
+		ID:       905,
+		Remark:   "FF macOS TUN",
+		Protocol: "firefoxvpn",
+		Settings: model.ProfileSettings{
+			FirefoxVPN: &model.FirefoxVPNProfileConfig{SelectionMode: "fastest"},
+		},
+	}
+	raw, _, err := GenerateMainConfigWithWarnings(p, settings, nil, GenerateOptions{
+		TargetOS:             "darwin",
+		TUNInterfaceOverride: "utun9",
+		TUNPhysicalInterface: "en0",
+		TUNBypassPort:        1855,
+		FirefoxVPNPort:       1849,
+	})
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings failed: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	foundDirectIface := false
+	for _, ob := range doc["outbounds"].([]any) {
+		m := ob.(map[string]any)
+		if m["tag"] == "direct" {
+			ss, _ := m["streamSettings"].(map[string]any)
+			so, _ := ss["sockopt"].(map[string]any)
+			if so != nil && so["interface"] == "en0" {
+				foundDirectIface = true
+			}
+		}
+	}
+	if !foundDirectIface {
+		t.Fatalf("expected direct outbound on darwin with TUN to bind sockopt.interface=en0")
+	}
+}
+
+func TestExtraInboundsMultiCompanionCoresAndConflictWarnings(t *testing.T) {
+	settings := model.DefaultSettings()
+	ffID := int64(2001)
+	aetherID := int64(2002)
+	psiID := int64(2003)
+	hyID := int64(2004)
+	dnsID := int64(2005)
+	aether2ID := int64(2006)
+
+	ffProf := model.Profile{
+		ID:       ffID,
+		Remark:   "Firefox Active",
+		Protocol: "firefoxvpn",
+		Settings: model.ProfileSettings{FirefoxVPN: &model.FirefoxVPNProfileConfig{SelectionMode: "fastest"}},
+	}
+	aetherProf := model.Profile{
+		ID:       aetherID,
+		Remark:   "Aether Pinned",
+		Protocol: "aether",
+		Settings: model.ProfileSettings{Aether: &model.AetherProfileConfig{Protocol: "masque", Transport: "h2"}},
+	}
+	psiProf := model.Profile{
+		ID:       psiID,
+		Remark:   "Psiphon Pinned",
+		Protocol: "psiphon",
+		Settings: model.ProfileSettings{Psiphon: &model.PsiphonProfileConfig{Region: "DE"}},
+	}
+	hyProf := model.Profile{
+		ID:       hyID,
+		Remark:   "Hysteria Native Pinned",
+		Protocol: "hysteria2",
+		Address:  "hy.example.com",
+		Port:     443,
+		Settings: model.ProfileSettings{Password: "pw", HyCore: "hysteria"},
+	}
+	dnsProf := model.Profile{
+		ID:       dnsID,
+		Remark:   "DNS Tunnel Pinned",
+		Protocol: "dnstunnel",
+		Address:  "t.example.com",
+		Port:     53,
+		Settings: model.ProfileSettings{DNSTunnel: &model.DNSTunnelProfileConfig{Engine: "soar"}},
+	}
+	aetherProf2 := model.Profile{
+		ID:       aether2ID,
+		Remark:   "Aether Second",
+		Protocol: "aether",
+		Settings: model.ProfileSettings{Aether: &model.AetherProfileConfig{Protocol: "wg"}},
+	}
+
+	allMap := map[int64]model.Profile{
+		ffID:      ffProf,
+		aetherID:  aetherProf,
+		psiID:     psiProf,
+		hyID:      hyProf,
+		dnsID:     dnsProf,
+		aether2ID: aetherProf2,
+	}
+
+	extraInbounds := []model.ExtraInbound{
+		{ID: 1, Tag: "in-aether", Enabled: true, Protocol: "socks", Listen: "0.0.0.0", Port: 2101, TargetProfileID: &aetherID},
+		{ID: 2, Tag: "in-psi", Enabled: true, Protocol: "socks", Listen: "0.0.0.0", Port: 2102, TargetProfileID: &psiID},
+		{ID: 3, Tag: "in-hy", Enabled: true, Protocol: "socks", Listen: "0.0.0.0", Port: 2103, TargetProfileID: &hyID},
+		{ID: 4, Tag: "in-dns", Enabled: true, Protocol: "socks", Listen: "0.0.0.0", Port: 2104, TargetProfileID: &dnsID},
+		// Same Firefox profile ID referenced again -> must NOT emit conflict warning
+		{ID: 5, Tag: "in-ff-same", Enabled: true, Protocol: "http", Listen: "0.0.0.0", Port: 2105, TargetProfileID: &ffID},
+	}
+
+	opts := GenerateOptions{
+		APIPort:        10085,
+		AetherPort:     2819,
+		PsiphonPort:    2821,
+		HysteriaPort:   2829,
+		DNSTunnelPort:  2839,
+		FirefoxVPNPort: 2849,
+		AllProfiles:    allMap,
+		ExtraInbounds:  extraInbounds,
+	}
+
+	if got, _ := FindActiveAetherProfile(ffProf, opts); got == nil || got.ID != aetherID {
+		t.Fatalf("expected FindActiveAetherProfile=%d, got %+v", aetherID, got)
+	}
+	if got, _ := FindActivePsiphonProfile(ffProf, opts); got == nil || got.ID != psiID {
+		t.Fatalf("expected FindActivePsiphonProfile=%d, got %+v", psiID, got)
+	}
+	if got := FindActiveHysteriaProfile(ffProf, opts); got == nil || got.ID != hyID {
+		t.Fatalf("expected FindActiveHysteriaProfile=%d, got %+v", hyID, got)
+	}
+	if got := FindActiveDNSTunnelProfile(ffProf, opts); got == nil || got.ID != dnsID {
+		t.Fatalf("expected FindActiveDNSTunnelProfile=%d, got %+v", dnsID, got)
+	}
+	if got, _ := FindActiveFirefoxVPNProfile(ffProf, opts); got == nil || got.ID != ffID {
+		t.Fatalf("expected FindActiveFirefoxVPNProfile=%d, got %+v", ffID, got)
+	}
+
+	raw, warnings, err := GenerateMainConfigWithWarnings(ffProf, settings, nil, opts)
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings: %v", err)
+	}
+	for _, w := range warnings {
+		if strings.Contains(w, "Multiple distinct") {
+			t.Fatalf("unexpected conflict warning when each core uses a single profile ID: %v", warnings)
+		}
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	wantPorts := map[string]int{
+		"proxy":                   2849,
+		fmt.Sprintf("pinned-%d", aetherID): 2819,
+		fmt.Sprintf("pinned-%d", psiID):    2821,
+		fmt.Sprintf("pinned-%d", hyID):     2829,
+		fmt.Sprintf("pinned-%d", dnsID):    2839,
+	}
+	gotPorts := map[string]int{}
+	for _, obRaw := range doc["outbounds"].([]any) {
+		ob := obRaw.(map[string]any)
+		tag, _ := ob["tag"].(string)
+		if _, wanted := wantPorts[tag]; wanted {
+			servers := ob["settings"].(map[string]any)["servers"].([]any)
+			gotPorts[tag] = int(servers[0].(map[string]any)["port"].(float64))
+		}
+	}
+	for tag, wantPort := range wantPorts {
+		if gotPorts[tag] != wantPort {
+			t.Fatalf("outbound %s port = %d, want %d (all=%v)", tag, gotPorts[tag], wantPort, gotPorts)
+		}
+	}
+
+	// Now pin a second distinct Aether profile -> must emit a conflict warning for Aether.
+	opts.ExtraInbounds = append(opts.ExtraInbounds, model.ExtraInbound{
+		ID: 6, Tag: "in-aether-2", Enabled: true, Protocol: "socks", Listen: "0.0.0.0", Port: 2106, TargetProfileID: &aether2ID,
+	})
+	_, warnings2, err := GenerateMainConfigWithWarnings(ffProf, settings, nil, opts)
+	if err != nil {
+		t.Fatalf("GenerateMainConfigWithWarnings with conflict: %v", err)
+	}
+	foundConflict := false
+	for _, w := range warnings2 {
+		if strings.Contains(w, "Multiple distinct Aether profiles") {
+			foundConflict = true
+		}
+	}
+	if !foundConflict {
+		t.Fatalf("expected conflict warning for multiple distinct Aether profiles, got %v", warnings2)
 	}
 }

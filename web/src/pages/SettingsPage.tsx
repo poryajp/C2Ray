@@ -352,9 +352,11 @@ export function SettingsPage({
         prev.map((x) => (x.id === inb.id ? res.inbound : x)),
       );
       pushToast(
-        res.inbound.enabled
-          ? t("settings.toastInboundEnabled", { port: inb.port })
-          : t("settings.toastInboundDisabled", { port: inb.port }),
+        res.warning
+          ? t("settings.toastInboundUpdatedWarning", { warning: res.warning })
+          : res.inbound.enabled
+            ? t("settings.toastInboundEnabled", { port: inb.port })
+            : t("settings.toastInboundDisabled", { port: inb.port }),
         "info",
       );
     } catch (err) {

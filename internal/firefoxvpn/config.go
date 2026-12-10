@@ -424,29 +424,61 @@ func BuildDaemonConfig(existing *DaemonConfig, p model.Profile, opts RunOptions)
 	cfg.Logging.Verbose = opts.VerboseLog
 
 	if upRaw := strings.TrimSpace(opts.UpstreamURL); upRaw != "" {
-		kind, addr, user, pass, err := parseUpstreamProxyURL(upRaw)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("invalid upstream proxy URL %q: %v", upRaw, err))
-		} else {
-			cfg.Network.UpstreamProxyEnabled = true
-			cfg.Network.UpstreamProxyType = kind
-			cfg.Network.UpstreamProxy = addr
-			cfg.Network.UpstreamProxyUsername = user
-			cfg.Network.UpstreamProxyPassword = pass
-			// arman-vpn-core forbids combining upstream_proxy_enabled with WARP.
-			if cfg.Network.WarpEnabled || cfg.Network.WarpAlways || cfg.Network.WarpOnly {
-				warnings = append(warnings, "built-in WARP is disabled while chained over an upstream proxy")
-			}
-			cfg.Network.WarpEnabled = false
-			cfg.Network.WarpAlways = false
-			cfg.Network.WarpOnly = false
-			if cfg.Proxy.Transport == "h3" {
-				warnings = append(warnings, "HTTP/3 over QUIC is not used while chained over an upstream SOCKS5/HTTP proxy; arman-vpn-core automatically uses HTTP/2")
-			}
-		}
+		warnings = append(warnings, ApplyUpstreamProxy(&cfg, upRaw)...)
 	}
 
 	return cfg, warnings
+}
+
+// ApplyUpstreamProxy configures or clears network.upstream_proxy on cfg.
+// When upstreamURL is non-empty, built-in WARP is disabled as required by arman-vpn-core.
+func ApplyUpstreamProxy(cfg *DaemonConfig, upstreamURL string) []string {
+	if cfg == nil {
+		return nil
+	}
+	upRaw := strings.TrimSpace(upstreamURL)
+	if upRaw == "" {
+		cfg.Network.UpstreamProxyEnabled = false
+		cfg.Network.UpstreamProxyType = ""
+		cfg.Network.UpstreamProxy = ""
+		cfg.Network.UpstreamProxyUsername = ""
+		cfg.Network.UpstreamProxyPassword = ""
+		return nil
+	}
+	kind, addr, user, pass, err := parseUpstreamProxyURL(upRaw)
+	if err != nil {
+		return []string{fmt.Sprintf("invalid upstream proxy URL %q: %v", upRaw, err)}
+	}
+	var warnings []string
+	cfg.Network.UpstreamProxyEnabled = true
+	cfg.Network.UpstreamProxyType = kind
+	cfg.Network.UpstreamProxy = addr
+	cfg.Network.UpstreamProxyUsername = user
+	cfg.Network.UpstreamProxyPassword = pass
+	// arman-vpn-core forbids combining upstream_proxy_enabled with WARP.
+	if cfg.Network.WarpEnabled || cfg.Network.WarpAlways || cfg.Network.WarpOnly {
+		warnings = append(warnings, "built-in WARP is disabled while chained over an upstream proxy")
+	}
+	cfg.Network.WarpEnabled = false
+	cfg.Network.WarpAlways = false
+	cfg.Network.WarpOnly = false
+	if cfg.Proxy.Transport == "h3" {
+		warnings = append(warnings, "HTTP/3 over QUIC is not used while chained over an upstream SOCKS5/HTTP proxy; arman-vpn-core automatically uses HTTP/2")
+	}
+	return warnings
+}
+
+// UpstreamHostPort extracts the normalized host:port from an upstream proxy URL (or "" if empty/invalid).
+func UpstreamHostPort(upstreamURL string) string {
+	upRaw := strings.TrimSpace(upstreamURL)
+	if upRaw == "" {
+		return ""
+	}
+	_, addr, _, _, err := parseUpstreamProxyURL(upRaw)
+	if err != nil {
+		return ""
+	}
+	return addr
 }
 
 // PreviewConfigJSON renders a redacted config.json preview and any warnings for UI inspection.

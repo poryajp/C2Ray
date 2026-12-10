@@ -576,6 +576,7 @@ export const fa: TranslationDict = {
   "settings.toastTokenCopied": "توکن API کپی شد",
   "settings.toastInboundAdded": "ورودی اضافه ساخته و اعمال شد",
   "settings.toastInboundAddedWarning": "ورودی اضافه شد ({warning})",
+  "settings.toastInboundUpdatedWarning": "ورودی به‌روزرسانی شد ({warning})",
   "settings.toastInboundEnabled": "پورت :{port} فعال شد",
   "settings.toastInboundDisabled": "پورت :{port} غیرفعال شد",
   "settings.toastInboundDeleted": "ورودی :{port} حذف شد",

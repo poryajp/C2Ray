@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -176,10 +177,79 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if updated.IsActive && s.isProxyRunning() {
+	if s.isProxyRunning() && (updated.IsActive || s.isProfileReferencedInActiveConfig(r.Context(), updated.ID)) {
 		_ = s.startActiveProfile(r.Context())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profile": updated})
+}
+
+func (s *Server) isProfileReferencedInActiveConfig(ctx context.Context, profileID int64) bool {
+	if profileID <= 0 {
+		return false
+	}
+	allProfiles := s.loadProfileMap(ctx)
+	chainContains := func(root model.Profile) bool {
+		visited := map[int64]bool{}
+		cur := root
+		for depth := 0; depth < 6; depth++ {
+			if cur.ID == profileID {
+				return true
+			}
+			if cur.ID > 0 {
+				if visited[cur.ID] {
+					break
+				}
+				visited[cur.ID] = true
+			}
+			if cur.Settings.DialerProxyID == nil || *cur.Settings.DialerProxyID <= 0 {
+				break
+			}
+			next, ok := allProfiles[*cur.Settings.DialerProxyID]
+			if !ok {
+				break
+			}
+			cur = next
+		}
+		return false
+	}
+
+	s.mu.Lock()
+	balID := s.activeBalancerID
+	s.mu.Unlock()
+	if balID > 0 {
+		if bg, err := s.balancers.Get(ctx, balID); err == nil {
+			if bg.FallbackProfileID != nil && *bg.FallbackProfileID > 0 {
+				if *bg.FallbackProfileID == profileID {
+					return true
+				}
+				if fb, ok := allProfiles[*bg.FallbackProfileID]; ok && chainContains(fb) {
+					return true
+				}
+			}
+			for _, m := range s.loadBalancerMembers(ctx, bg.MemberIDs) {
+				if chainContains(m) {
+					return true
+				}
+			}
+		}
+	} else if active, err := s.profiles.GetActive(ctx); err == nil && active != nil {
+		if chainContains(*active) {
+			return true
+		}
+	}
+
+	for _, ex := range s.loadExtraInbounds(ctx) {
+		if !ex.Enabled || ex.TargetProfileID == nil || *ex.TargetProfileID <= 0 {
+			continue
+		}
+		if *ex.TargetProfileID == profileID {
+			return true
+		}
+		if target, ok := allProfiles[*ex.TargetProfileID]; ok && chainContains(target) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
@@ -194,21 +264,28 @@ func (s *Server) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
 	}
+	wasReferenced := !existing.IsActive && s.isProfileReferencedInActiveConfig(r.Context(), id)
 	if err := s.profiles.Delete(r.Context(), id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	if existing.IsActive && (s.proc.Status().Running || s.aether.Status().Running || s.psiphon.Status().Running || s.hysteria.Status().Running || s.dnstunnel.Status().Running) {
+	if existing.IsActive && (s.proc.Status().Running || s.aether.Status().Running || s.psiphon.Status().Running || s.hysteria.Status().Running || s.dnstunnel.Status().Running || (s.firefoxvpn.Status().Running && !s.firefoxvpn.Status().DaemonOnly)) {
 		_ = s.proc.Stop()
 		_ = s.aether.Stop()
 		_ = s.psiphon.Stop()
 		_ = s.hysteria.Stop()
 		_ = s.dnstunnel.Stop()
+		if !s.firefoxvpn.Status().DaemonOnly {
+			_ = s.firefoxvpn.Stop()
+		}
 		s.hub.Broadcast("core_status", s.proc.Status())
 		s.hub.Broadcast("aether_status", s.aether.Status())
 		s.hub.Broadcast("psiphon_status", s.psiphon.Status())
 		s.hub.Broadcast("hysteria_status", s.hysteria.Status())
 		s.hub.Broadcast("dnstunnel_status", s.dnstunnel.Status())
+		s.hub.Broadcast("firefoxvpn_status", s.firefoxvpn.Status())
+	} else if wasReferenced && s.isProxyRunning() {
+		_ = s.startActiveConfiguration(r.Context())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -265,13 +342,14 @@ func (s *Server) handleProfileActivate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"profile":   p,
-		"core":      status,
-		"aether":    s.aether.Status(),
-		"psiphon":   s.psiphon.Status(),
-		"hysteria":  s.hysteria.Status(),
-		"dnstunnel": s.dnstunnel.Status(),
-		"warning":   startWarning,
+		"profile":    p,
+		"core":       status,
+		"aether":     s.aether.Status(),
+		"psiphon":    s.psiphon.Status(),
+		"hysteria":   s.hysteria.Status(),
+		"dnstunnel":  s.dnstunnel.Status(),
+		"firefoxvpn": s.firefoxvpn.Status(),
+		"warning":    startWarning,
 	})
 }
 

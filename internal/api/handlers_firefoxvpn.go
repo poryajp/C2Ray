@@ -13,12 +13,23 @@ import (
 	"c2ray/internal/xray/updater"
 )
 
+func (s *Server) tunBypassSOCKSURL() string {
+	bypass := s.tunMgr.BypassInfo()
+	if !bypass.Active {
+		return ""
+	}
+	if port := bypass.EffectiveSOCKSPort(); port > 0 {
+		return fmt.Sprintf("socks5://127.0.0.1:%d", port)
+	}
+	return ""
+}
+
 func (s *Server) ensureFirefoxVPNDaemon(ctx context.Context) (*firefoxvpn.Client, error) {
 	port := firefoxvpn.DefaultListenPort
 	if appSettings, err := s.settings.GetAll(ctx); err == nil && appSettings.Core.FirefoxVPNListenPort > 0 {
 		port = appSettings.Core.FirefoxVPNListenPort
 	}
-	return s.firefoxvpn.EnsureDaemon(ctx, port)
+	return s.firefoxvpn.EnsureDaemon(ctx, port, s.tunBypassSOCKSURL())
 }
 
 func (s *Server) handleFirefoxVPNStatus(w http.ResponseWriter, _ *http.Request) {

@@ -90,10 +90,11 @@ type Manager struct {
 	activeID      int64
 	activeRem     string
 	startedAt     time.Time
-	lastError     string
-	lastStderrErr string
-	live          *DaemonStatusView
-	lastCfgPath   string
+	lastError            string
+	lastStderrErr        string
+	daemonBypassUpstream string
+	live                 *DaemonStatusView
+	lastCfgPath          string
 
 	onLog    func(source, level, message string)
 	onStatus func(StatusSnapshot)
@@ -255,7 +256,9 @@ func (m *Manager) Status() StatusSnapshot {
 
 // EnsureDaemon starts arman-vpn-core on demand (without activating a proxy profile) so account login,
 // backup, country listing, and country delay tests work even when another Xray profile is active.
-func (m *Manager) EnsureDaemon(ctx context.Context, listenPort int) (*Client, error) {
+// When bypassUpstreamURL is non-empty (e.g. TUN mode is active), daemon control-plane and location-ping
+// traffic is routed through bypassUpstreamURL so it stays isolated on the physical network layer.
+func (m *Manager) EnsureDaemon(ctx context.Context, listenPort int, bypassUpstreamURL string) (*Client, error) {
 	if _, err := os.Stat(m.BinPath()); err != nil {
 		return nil, errors.New("arman-vpn-core binary is not installed; install it in the Core tab first")
 	}
@@ -263,17 +266,45 @@ func (m *Manager) EnsureDaemon(ctx context.Context, listenPort int) (*Client, er
 		listenPort = DefaultListenPort
 	}
 	apiPort := listenPort + DefaultAPIPortOffset
+	bypassUpstreamURL = strings.TrimSpace(bypassUpstreamURL)
+	wantHostPort := UpstreamHostPort(bypassUpstreamURL)
 
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 
 	if c, liveSt := m.probeExistingAPI(ctx, apiPort); c != nil {
+		m.mu.RLock()
+		isActiveProfile := m.running && !m.daemonOnly && m.activeID > 0
+		prevBypass := m.daemonBypassUpstream
+		m.mu.RUnlock()
+
+		if !isActiveProfile {
+			curHostPort := strings.TrimSpace(liveSt.UpstreamProxy)
+			if curHostPort != wantHostPort || prevBypass != bypassUpstreamURL {
+				if sv, err := c.GetSettings(ctx); err == nil {
+					ApplyUpstreamProxy(&sv.Config, bypassUpstreamURL)
+					if bypassUpstreamURL == "" {
+						sv.Config.Network.WarpEnabled = true
+					}
+					if _, err := c.UpdateSettingsDetail(ctx, sv.Config); err == nil {
+						if updatedSt, stErr := c.Status(ctx); stErr == nil {
+							liveSt = updatedSt
+						}
+					}
+				}
+			}
+		}
+
 		m.mu.Lock()
 		m.running = true
 		m.listenPort = listenPort
 		m.apiPort = apiPort
 		m.lastError = ""
 		m.live = liveSt
+		if !isActiveProfile {
+			m.daemonOnly = true
+			m.daemonBypassUpstream = bypassUpstreamURL
+		}
 		m.mu.Unlock()
 		return c, nil
 	}
@@ -294,6 +325,10 @@ func (m *Manager) EnsureDaemon(ctx context.Context, listenPort int) (*Client, er
 	} else {
 		cfg = DefaultDaemonConfig(listenPort, apiPort)
 	}
+	ApplyUpstreamProxy(&cfg, bypassUpstreamURL)
+	if bypassUpstreamURL == "" && existing == nil {
+		cfg.Network.WarpEnabled = true
+	}
 
 	if err := m.writeConfig(dataDir, cfg); err != nil {
 		return nil, err
@@ -307,6 +342,7 @@ func (m *Manager) EnsureDaemon(ctx context.Context, listenPort int) (*Client, er
 
 	m.mu.Lock()
 	m.daemonOnly = true
+	m.daemonBypassUpstream = bypassUpstreamURL
 	m.activeID = 0
 	m.activeRem = ""
 	m.listenPort = listenPort
@@ -325,6 +361,55 @@ func (m *Manager) EnsureDaemon(ctx context.Context, listenPort int) (*Client, er
 	_ = m.refreshLiveStatus(ctx)
 	m.emitStatus()
 	return NewClient(apiPort, dataDir), nil
+}
+
+// SyncDaemonBypass updates network.upstream_proxy on an already-running daemonOnly instance
+// when TUN starts or stops so standby Firefox VPN pings/diagnostics stay on the physical layer.
+func (m *Manager) SyncDaemonBypass(ctx context.Context, bypassUpstreamURL string) {
+	bypassUpstreamURL = strings.TrimSpace(bypassUpstreamURL)
+
+	m.mu.RLock()
+	running := m.running
+	daemonOnly := m.daemonOnly
+	apiPort := m.apiPort
+	prev := m.daemonBypassUpstream
+	m.mu.RUnlock()
+	if !running || !daemonOnly || apiPort <= 0 || prev == bypassUpstreamURL {
+		return
+	}
+
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
+	m.mu.RLock()
+	running = m.running
+	daemonOnly = m.daemonOnly
+	apiPort = m.apiPort
+	prev = m.daemonBypassUpstream
+	m.mu.RUnlock()
+	if !running || !daemonOnly || apiPort <= 0 || prev == bypassUpstreamURL {
+		return
+	}
+
+	c := NewClient(apiPort, m.DataDir())
+	if c.localToken() == "" {
+		return
+	}
+	sv, err := c.GetSettings(ctx)
+	if err != nil {
+		return
+	}
+	ApplyUpstreamProxy(&sv.Config, bypassUpstreamURL)
+	if bypassUpstreamURL == "" {
+		sv.Config.Network.WarpEnabled = true
+	}
+	if _, err := c.UpdateSettingsDetail(ctx, sv.Config); err == nil {
+		m.mu.Lock()
+		m.daemonBypassUpstream = bypassUpstreamURL
+		m.mu.Unlock()
+		_ = m.refreshLiveStatus(ctx)
+		m.emitStatus()
+	}
 }
 
 // Start configures and runs arman-vpn-core for profile p in Bridge mode.
@@ -385,6 +470,7 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 			m.mu.Lock()
 			m.running = true
 			m.daemonOnly = false
+			m.daemonBypassUpstream = ""
 			m.activeID = p.ID
 			m.activeRem = p.Remark
 			m.listenPort = opts.ListenPort
@@ -410,6 +496,7 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 
 	m.mu.Lock()
 	m.daemonOnly = false
+	m.daemonBypassUpstream = ""
 	m.activeID = p.ID
 	m.activeRem = p.Remark
 	m.listenPort = opts.ListenPort
@@ -572,6 +659,7 @@ func (m *Manager) stopLocked() error {
 		m.activeID = 0
 		m.activeRem = ""
 		m.daemonOnly = false
+		m.daemonBypassUpstream = ""
 		m.pid = 0
 		m.mu.Unlock()
 		m.emitStatus()
@@ -606,6 +694,7 @@ func (m *Manager) stopLocked() error {
 	m.activeID = 0
 	m.activeRem = ""
 	m.daemonOnly = false
+	m.daemonBypassUpstream = ""
 	m.mu.Unlock()
 	m.emitLog("firefoxvpn", "info", "arman-vpn-core stopped")
 	m.emitStatus()

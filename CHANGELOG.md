@@ -5,6 +5,32 @@ All notable changes to **C2Ray** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-10
+
+### Added
+- **Dependency-Ordered Multi-Core Orchestration (`internal/api/core_orchestrator.go`, `internal/api/core_orchestrator_test.go`):**
+  - Replaced the mutually-exclusive `if / else if / else` core startup logic in `startActiveConfiguration` with a unified 3-phase dependency planner (`planCoreStartup`: `PreXray` → `Xray` → `PostXray`) with cycle detection and LIFO rollback on startup errors.
+  - Companion cores (`Aether`, `Psiphon`, `Hysteria 2`, `DNS Tunnel`, `Firefox VPN`) now run concurrently whenever referenced by the active profile, balancer, relay chain, or enabled **Extra Inbounds** (`Port-to-Node Mapping`).
+- **TUN Bypass SOCKS5 Proxy & Firefox VPN Daemon Bypass (`internal/tun/socks_bypass.go`, `internal/tun/tun.go`, `internal/firefoxvpn/`):**
+  - Added an internal loopback bypass SOCKS5 proxy (`StartBypassProxy` / `StopBypassProxy`, `EffectiveSOCKSPort`) and `SyncDaemonBypass` so `Firefox VPN` (including `daemon_only` mode), `Psiphon`, and isolated profile tests route cleanly around active TUN interfaces without DNS/routing loops.
+- **Same-Core Conflict Detection (`internal/xray/config/generator.go`):**
+  - Added `detectCompanionCoreConflicts` to warn when multiple distinct profiles targeting the same single-instance companion core are simultaneously active or pinned to Extra Inbounds.
+
+### Changed
+- **Automatic Bridge Fallback for Standalone Cores with Extra Inbounds (`internal/api/handlers_core.go`):**
+  - When enabled Extra Inbounds exist and Xray-core is installed, `Hysteria 2` and `Psiphon` profiles configured as standalone automatically run in bridge mode behind Xray so pinned inbound ports continue working.
+- **Active-Config Reloading & Preview Completeness (`handlers_extras.go`, `handlers_profiles.go`, `handlers_settings.go`, `handlers_tun.go`):**
+  - Updated Extra Inbound create/update/delete handlers to check `s.isProxyRunning()` instead of only Xray's running state, and return reload warnings on delete.
+  - Added `isProfileReferencedInActiveConfig` so editing or deleting a profile pinned to an Extra Inbound or relay chain automatically reloads the running configuration.
+  - Propagated `DNSTunnelPort` and `FirefoxVPNPort` in `GenerateMainConfigWithWarnings` and `handleConfigPreview`, and included enabled Extra Inbound pinned profiles in `reapplyTUNAfterAutoRestart` and `resolveTUNBypassIPs`.
+  - Included `aether` in `handleCoreStart`/`handleCoreRestart` responses and `firefoxvpn` in `handleProfileActivate` responses.
+- **UI Warning Toast & 4-Language i18n (`SettingsPage.tsx`, `web/src/lib/i18n/{en,fa,ru,zh}.ts`):**
+  - Surfaced `res.warning` when toggling Extra Inbounds via `settings.toastInboundUpdatedWarning` across `en`, `fa`, `ru`, and `zh`.
+
+### Fixed
+- **Extra Inbounds Targeting Companion Cores:** Fixed Extra Inbounds pinned to `Aether`, `Psiphon`, `Hysteria 2`, `DNS Tunnel`, or `Firefox VPN` failing when the main active profile used a different core.
+- **TUN Dialer DNS Resolution (`internal/tun/dialer.go`):** Filtered unusable resolved IPs (`isUsableResolvedIP` / `firstUsableResolvedIP`) when resolving hosts directly or via SOCKS5 bypass.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added
@@ -120,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial public release of **C2Ray** (`v0.1.0`): single-binary Go + embedded React 19/TypeScript web control plane for Xray-core and Aether (Cloudflare WARP / MASQUE).
 - Full protocol support (`vless`, `vmess`, `trojan`, `shadowsocks`, `hysteria2`, `wireguard`, `socks`, `http`, `aether`, custom JSON), bidirectional Chain Proxy, Subscriptions, Routing Rules & Route Tester, Observatory Balancers, Auto-Failover, Extra Multi-Port Inbounds, Live Telemetry & Connections, Backup/Restore, Argon2id auth + API tokens, and 4-language i18n UI.
 
+[0.5.1]: https://github.com/poryajp/C2Ray/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/poryajp/C2Ray/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/poryajp/C2Ray/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/poryajp/C2Ray/compare/v0.2.0...v0.3.0

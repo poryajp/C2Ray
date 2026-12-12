@@ -56,6 +56,8 @@ export interface AetherStatus {
   endpoint?: string;
   inner_endpoint?: string;
   exit_country?: string;
+  handshake_via?: string;
+  nat64?: string;
   psiphon_mode?: string;
   available_regions?: string[];
   uptime_sec: number;
@@ -723,12 +725,16 @@ export interface AetherRegisterRequest {
   ech_dns?: string;
   ech_domain?: string;
   fingerprint?: string;
+  insecure?: boolean;
   use_proxy?: boolean;
 }
 
 export interface AetherProfileConfig {
   protocol?: string;
   transport?: string;
+  handshake_via?: string;
+  nat64?: string;
+  opener?: string;
   no_quic_v2?: boolean;
   scan_mode?: string;
   noize?: string;
@@ -739,6 +745,7 @@ export interface AetherProfileConfig {
   h2_peer?: string;
   masque_sni?: string;
   tls_verify?: boolean;
+  insecure?: boolean;
   fingerprint?: string;
   fragment?: boolean;
   fragment_size?: string;
@@ -765,6 +772,8 @@ export interface AetherProfileConfig {
   api_address?: string;
   api_sni?: string;
   api_host?: string;
+  route_block?: string;
+  route_direct?: string;
   psiphon_mode?: "off" | "chain" | "reverse" | "only" | string;
   psiphon?: PsiphonProfileConfig;
   custom_args?: string;

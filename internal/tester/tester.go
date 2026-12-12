@@ -1125,13 +1125,30 @@ func (r *Runner) testXrayOverAetherProfile(
 		}
 		aPort = ports[0]
 		aUpstream, aMark := aetherBypassRunOpts(bypass)
-		args, err := aether.BuildArgs(*aetherHop, aether.RunOptions{
+		aRunOpts := aether.RunOptions{
 			ListenPort:  aPort,
 			ConfigPath:  filepath.Join(aetherDir, aether.BaseConfigFile),
 			UpstreamURL: aUpstream,
 			SOMark:      aMark,
 			LogLevel:    "warn",
-		})
+		}
+		acHop := aether.NormalizeConfig(*aetherHop)
+		if aether.NeedsPsiphon(acHop) {
+			r.mu.Lock()
+			pBinFn := r.psiphonBinFn
+			pDir := r.psiphonDir
+			r.mu.Unlock()
+			if pBinFn != nil {
+				aRunOpts.PsiphonBinPath = pBinFn()
+			}
+			if pDir != "" {
+				aRunOpts.PsiphonStateDir = filepath.Join(pDir, "aether-state")
+			}
+			if acHop.PsiphonMode == "chain" {
+				aRunOpts.PsiphonBindPort = aPort + 1
+			}
+		}
+		args, err := aether.BuildArgs(*aetherHop, aRunOpts)
 		if err != nil {
 			return failedResult(p.ID, mode, shortErr(err))
 		}
@@ -1145,13 +1162,21 @@ func (r *Runner) testXrayOverAetherProfile(
 		aDone = make(chan error, 1)
 		go func() { aDone <- aCmd.Wait() }()
 
+		readyPort := aPort
+		if acHop.PsiphonMode == "chain" {
+			readyPort = aPort + 1
+		}
 		readyWait := time.Duration(maxInt(settings.Test.TimeoutSec*3, 22)) * time.Second
-		if !waitForAetherTCPReady(ctx, fmt.Sprintf("127.0.0.1:%d", aPort), readyWait, aDone) {
+		if aether.NeedsPsiphon(acHop) || strings.TrimSpace(acHop.HandshakeVia) != "" {
+			readyWait = time.Duration(maxInt(settings.Test.TimeoutSec*5, 60)) * time.Second
+		}
+		if !waitForAetherSOCKS5Ready(ctx, fmt.Sprintf("127.0.0.1:%d", readyPort), readyWait, aDone) {
 			if ctx.Err() != nil {
 				return failedResult(p.ID, mode, "cancelled")
 			}
 			return failedResult(p.ID, mode, "aether relay startup timed out")
 		}
+		aPort = readyPort
 	}
 
 	xPorts, err := allocateFreePorts(1)
@@ -1342,8 +1367,10 @@ func (r *Runner) testSingleAetherProfile(
 		LogLevel:    "warn",
 	}
 	measurePort := socksPort
-	if aether.NormalizeConfig(p).PsiphonMode != "" {
-		aRunOpts.LogLevel = "info"
+	ac := aether.NormalizeConfig(p)
+	needsPsi := aether.NeedsPsiphon(ac)
+	hasHandoff := strings.TrimSpace(ac.HandshakeVia) != ""
+	if needsPsi {
 		r.mu.Lock()
 		pBinFn := r.psiphonBinFn
 		pDir := r.psiphonDir
@@ -1351,13 +1378,16 @@ func (r *Runner) testSingleAetherProfile(
 		if pBinFn != nil {
 			aRunOpts.PsiphonBinPath = pBinFn()
 		}
-		aRunOpts.PsiphonBindPort = socksPort + 1
 		if pDir != "" {
 			aRunOpts.PsiphonStateDir = filepath.Join(pDir, "aether-state")
 		}
-		if aether.NormalizeConfig(p).PsiphonMode == "chain" {
+		if ac.PsiphonMode == "chain" {
+			aRunOpts.PsiphonBindPort = socksPort + 1
 			measurePort = socksPort + 1
 		}
+	}
+	if needsPsi || hasHandoff {
+		aRunOpts.LogLevel = "info"
 	}
 	args, err := aether.BuildArgs(p, aRunOpts)
 	if err != nil {
@@ -1370,8 +1400,8 @@ func (r *Runner) testSingleAetherProfile(
 	cmd := exec.CommandContext(cmdCtx, binPath, args...)
 	cmd.Dir = aetherDir
 	var stdoutPipe, stderrPipe io.ReadCloser
-	psiMode := aether.NormalizeConfig(p).PsiphonMode
-	if psiMode != "" {
+	psiMode := ac.PsiphonMode
+	if needsPsi || hasHandoff {
 		stdoutPipe, _ = cmd.StdoutPipe()
 		stderrPipe, _ = cmd.StderrPipe()
 	}
@@ -1386,21 +1416,24 @@ func (r *Runner) testSingleAetherProfile(
 	}()
 
 	readyWait := time.Duration(maxInt(settings.Test.TimeoutSec*2, 18)) * time.Second
-	if upstreamURL != "" || psiMode != "" {
-		readyWait = time.Duration(maxInt(settings.Test.TimeoutSec*5, 45)) * time.Second
+	if upstreamURL != "" || needsPsi || hasHandoff {
+		readyWait = time.Duration(maxInt(settings.Test.TimeoutSec*5, 60)) * time.Second
 	}
-	if psiMode != "" && (stdoutPipe != nil || stderrPipe != nil) {
+	if (needsPsi || hasHandoff) && (stdoutPipe != nil || stderrPipe != nil) {
 		ok, lastErr := waitForAetherLogReady(ctx, stdoutPipe, stderrPipe, fmt.Sprintf("127.0.0.1:%d", measurePort), readyWait, doneCh)
 		if !ok {
 			if ctx.Err() != nil {
 				return failedResult(p.ID, mode, "cancelled")
 			}
 			if lastErr != "" {
-				return failedResult(p.ID, mode, "aether psiphon failed: "+lastErr)
+				if psiMode != "" {
+					return failedResult(p.ID, mode, "aether psiphon failed: "+lastErr)
+				}
+				return failedResult(p.ID, mode, "aether handoff failed: "+lastErr)
 			}
 			return failedResult(p.ID, mode, "aether startup timed out")
 		}
-	} else if !waitForAetherTCPReady(ctx, fmt.Sprintf("127.0.0.1:%d", measurePort), readyWait, doneCh) {
+	} else if !waitForAetherSOCKS5Ready(ctx, fmt.Sprintf("127.0.0.1:%d", measurePort), readyWait, doneCh) {
 		if ctx.Err() != nil {
 			return failedResult(p.ID, mode, "cancelled")
 		}
@@ -2203,6 +2236,30 @@ func (r *Runner) testSingleDNSTunnelProfile(
 	return measure(socksPort)
 }
 
+func waitForAetherSOCKS5Ready(ctx context.Context, addr string, maxWait time.Duration, doneCh <-chan error) bool {
+	deadline := time.Now().Add(maxWait)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-doneCh:
+			return false
+		default:
+		}
+		if aether.ProbeSOCKS5Ready(addr, 350*time.Millisecond) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-doneCh:
+			return false
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return false
+}
+
 func waitForAetherTCPReady(ctx context.Context, addr string, maxWait time.Duration, doneCh <-chan error) bool {
 	deadline := time.Now().Add(maxWait)
 	for time.Now().Before(deadline) {
@@ -2389,7 +2446,7 @@ func waitForAetherLogReady(ctx context.Context, stdout, stderr io.Reader, addr s
 	case <-readyCh:
 	}
 
-	if waitForAetherTCPReady(ctx, addr, 3*time.Second, doneCh) {
+	if waitForAetherSOCKS5Ready(ctx, addr, 3*time.Second, doneCh) {
 		return true, ""
 	}
 	return false, getLastErr()

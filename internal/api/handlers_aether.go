@@ -272,10 +272,13 @@ func (s *Server) handleAetherPreviewCommand(w http.ResponseWriter, r *http.Reque
 		ConfigPath: filepath.Join(s.cfg.AetherDir(), aether.BaseConfigFile),
 		LogLevel:   appSettings.Core.LogLevel,
 	}
-	if aether.NormalizeConfig(body).PsiphonMode != "" {
+	ac := aether.NormalizeConfig(body)
+	if aether.NeedsPsiphon(ac) {
 		opts.PsiphonBinPath = s.psiphon.BinPath()
-		opts.PsiphonBindPort = port + 1
 		opts.PsiphonStateDir = filepath.Join(s.cfg.PsiphonDir(), "aether-state")
+		if ac.PsiphonMode == "chain" {
+			opts.PsiphonBindPort = port + 1
+		}
 	}
 	if body.Settings.DialerProxyID != nil && *body.Settings.DialerProxyID > 0 {
 		if up, err := s.profiles.Get(r.Context(), *body.Settings.DialerProxyID); err == nil && model.IsPsiphonProtocol(up.Protocol) {

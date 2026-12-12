@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,22 +22,24 @@ import (
 
 // StatusSnapshot describes the live runtime state of the companion Aether engine.
 type StatusSnapshot struct {
-	Installed       bool   `json:"installed"`
-	Running         bool   `json:"running"`
-	Version         string `json:"version"`
-	PID             int    `json:"pid"`
-	ListenPort      int    `json:"listen_port"`
-	ActiveProfileID int64  `json:"active_profile_id"`
-	ActiveRemark    string `json:"active_remark"`
-	Protocol        string `json:"protocol,omitempty"`
-	Stage           string `json:"stage,omitempty"` // idle, connecting, scanning, ready, error
+	Installed        bool     `json:"installed"`
+	Running          bool     `json:"running"`
+	Version          string   `json:"version"`
+	PID              int      `json:"pid"`
+	ListenPort       int      `json:"listen_port"`
+	ActiveProfileID  int64    `json:"active_profile_id"`
+	ActiveRemark     string   `json:"active_remark"`
+	Protocol         string   `json:"protocol,omitempty"`
+	Stage            string   `json:"stage,omitempty"` // idle, connecting, scanning, ready, error
 	Endpoint         string   `json:"endpoint,omitempty"`
 	InnerEndpoint    string   `json:"inner_endpoint,omitempty"`
 	ExitCountry      string   `json:"exit_country,omitempty"`
+	HandshakeVia     string   `json:"handshake_via,omitempty"`
+	NAT64            string   `json:"nat64,omitempty"`
 	PsiphonMode      string   `json:"psiphon_mode,omitempty"`
 	AvailableRegions []string `json:"available_regions,omitempty"`
 	UptimeSec        int64    `json:"uptime_sec"`
-	LastError       string `json:"last_error,omitempty"`
+	LastError        string   `json:"last_error,omitempty"`
 }
 
 // Manager owns the active companion Aether subprocess lifecycle.
@@ -46,27 +49,29 @@ type Manager struct {
 	tmpDir    string
 	log       *slog.Logger
 
-	mu           sync.RWMutex
-	cmd          *exec.Cmd
-	cancelRun    context.CancelFunc
-	running      bool
-	stopping     bool
-	autoRestart  bool
-	pid          int
-	listenPort   int
-	activeID     int64
-	activeRemark string
-	protocol     string
-	stage        string
+	mu               sync.RWMutex
+	cmd              *exec.Cmd
+	cancelRun        context.CancelFunc
+	running          bool
+	stopping         bool
+	autoRestart      bool
+	pid              int
+	listenPort       int
+	activeID         int64
+	activeRemark     string
+	protocol         string
+	stage            string
 	endpoint         string
 	innerEP          string
 	exitCountry      string
+	handshakeVia     string
+	nat64            string
 	psiphonMode      string
 	availableRegions []string
 	startedAt        time.Time
-	lastError    string
-	lastProfile  *model.Profile
-	lastOpts     RunOptions
+	lastError        string
+	lastProfile      *model.Profile
+	lastOpts         RunOptions
 
 	onLog    func(source, level, message string)
 	onStatus func(StatusSnapshot)
@@ -77,6 +82,7 @@ var (
 	exitAcceptedCCRe = regexp.MustCompile(`exit location\s+(\S+)\s+accepted`)
 	exitSummaryCCRe  = regexp.MustCompile(`(?i)\bexit:\s+[^,]+,\s+([A-Z]{2})\b`)
 	psiRegionsRe     = regexp.MustCompile(`(?i)psiphon can leave from:\s*(.+)$`)
+	goolNAT64Re      = regexp.MustCompile(`through the NAT64 (\S+(?: \([A-Z]{2}\))?)`)
 )
 
 // NewManager creates an Aether subprocess manager.
@@ -162,11 +168,27 @@ func (m *Manager) Status() StatusSnapshot {
 		Endpoint:         m.endpoint,
 		InnerEndpoint:    m.innerEP,
 		ExitCountry:      m.exitCountry,
+		HandshakeVia:     m.handshakeVia,
+		NAT64:            m.nat64,
 		PsiphonMode:      m.psiphonMode,
 		AvailableRegions: regionsCopy,
 		UptimeSec:        uptime,
 		LastError:        m.lastError,
 	}
+}
+
+func maskHandshakeVia(raw string) string {
+	kind, norm := HandshakeViaKind(raw)
+	switch kind {
+	case "region":
+		return norm
+	case "proxy":
+		if u, err := url.Parse(norm); err == nil {
+			u.User = nil
+			return u.String()
+		}
+	}
+	return ""
 }
 
 // Start stops any prior Aether process and launches a new Aether instance for p.
@@ -188,7 +210,7 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 	}
 
 	ac := NormalizeConfig(p)
-	if ac.PsiphonMode != "" && ac.Psiphon != nil {
+	if NeedsPsiphon(ac) && ac.Psiphon != nil {
 		if raw := strings.TrimSpace(ac.Psiphon.CustomConfigJSON); raw != "" {
 			cfgPath := filepath.Join(aetherDir, "aether-psiphon-overlay.json")
 			if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
@@ -226,6 +248,8 @@ func (m *Manager) Start(ctx context.Context, p model.Profile, opts RunOptions) e
 	m.endpoint = ""
 	m.innerEP = ""
 	m.exitCountry = ""
+	m.handshakeVia = maskHandshakeVia(ac.HandshakeVia)
+	m.nat64 = ""
 	m.psiphonMode = ac.PsiphonMode
 	m.availableRegions = nil
 	m.lastError = ""
@@ -339,10 +363,34 @@ func (m *Manager) Stop() error {
 	m.endpoint = ""
 	m.innerEP = ""
 	m.exitCountry = ""
+	m.handshakeVia = ""
+	m.nat64 = ""
 	m.mu.Unlock()
 	m.emitLog("aether", "info", "aether stopped")
 	m.emitStatus()
 	return nil
+}
+
+// ProbeSOCKS5Ready verifies that a local SOCKS5 listener completes a 3-byte NO-AUTH greeting,
+// avoiding false positives on Aether v2.5.0 pre-bound listeners before tunnel readiness.
+func ProbeSOCKS5Ready(addr string, timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = 400 * time.Millisecond
+	}
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		return false
+	}
+	var resp [2]byte
+	if _, err := io.ReadFull(conn, resp[:]); err != nil {
+		return false
+	}
+	return resp[0] == 0x05 && resp[1] == 0x00
 }
 
 func (m *Manager) probeLoopbackReady(ctx context.Context, cmd *exec.Cmd, port int) {
@@ -363,9 +411,7 @@ func (m *Manager) probeLoopbackReady(ctx context.Context, cmd *exec.Cmd, port in
 			if !same || stage == "ready" || psiMode != "" {
 				return
 			}
-			conn, err := net.DialTimeout("tcp", addr, 400*time.Millisecond)
-			if err == nil {
-				_ = conn.Close()
+			if ProbeSOCKS5Ready(addr, 450*time.Millisecond) {
 				m.mu.Lock()
 				if m.running && m.cmd == cmd && m.stage != "ready" {
 					m.stage = "ready"
@@ -429,6 +475,18 @@ func (m *Manager) pipeOutput(r io.Reader, defaultLevel, protocol string) {
 			fields := strings.Fields(match[1])
 			if len(fields) > 0 {
 				m.availableRegions = fields
+				changed = true
+			}
+		}
+		if match := goolNAT64Re.FindStringSubmatch(line); len(match) == 2 {
+			if m.nat64 != match[1] {
+				m.nat64 = match[1]
+				changed = true
+			}
+		}
+		if (strings.Contains(low, "[handoff] starting psiphon") || strings.Contains(low, "handshake through")) && m.stage != "ready" {
+			if m.stage != "connecting" {
+				m.stage = "connecting"
 				changed = true
 			}
 		}

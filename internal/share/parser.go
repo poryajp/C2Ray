@@ -1045,17 +1045,38 @@ func parseAether(raw string) (model.Profile, error) {
 	}
 
 	masqueSNI := strings.TrimSpace(firstNonEmpty(q.Get("sni"), q.Get("masque_sni")))
-	if strings.EqualFold(masqueSNI, "www.cloudflare.com") {
+	if strings.EqualFold(masqueSNI, "auto") {
 		masqueSNI = ""
 	}
 	fp := strings.ToLower(strings.TrimSpace(firstNonEmpty(q.Get("fingerprint"), q.Get("fp"))))
 	if fp == "chrome" {
 		fp = ""
 	}
+	handshakeVia := strings.TrimSpace(q.Get("handshake_via"))
+	if len(handshakeVia) == 2 &&
+		((handshakeVia[0] >= 'a' && handshakeVia[0] <= 'z') || (handshakeVia[0] >= 'A' && handshakeVia[0] <= 'Z')) &&
+		((handshakeVia[1] >= 'a' && handshakeVia[1] <= 'z') || (handshakeVia[1] >= 'A' && handshakeVia[1] <= 'Z')) {
+		handshakeVia = strings.ToUpper(handshakeVia)
+	}
+	nat64 := strings.TrimSpace(q.Get("nat64"))
+	if strings.EqualFold(nat64, "auto") {
+		nat64 = ""
+	}
+	opener := strings.ToLower(strings.TrimSpace(q.Get("opener")))
+	switch opener {
+	case "stun", "quic-v2":
+	case "off", "none":
+		opener = "off"
+	default:
+		opener = ""
+	}
 
 	ac := &model.AetherProfileConfig{
 		Protocol:       proto,
 		Transport:      transport,
+		HandshakeVia:   handshakeVia,
+		NAT64:          nat64,
+		Opener:         opener,
 		NoQuicV2:       parseBoolQuery(q.Get("no_quic_v2")),
 		ScanMode:       scanMode,
 		Noize:          noize,
@@ -1065,6 +1086,7 @@ func parseAether(raw string) (model.Profile, error) {
 		H2Peer:         strings.TrimSpace(q.Get("h2_peer")),
 		MasqueSNI:      masqueSNI,
 		TLSVerify:      parseBoolQuery(q.Get("tls_verify")),
+		Insecure:       parseBoolQuery(q.Get("insecure")),
 		Fingerprint:    fp,
 		Fragment:       parseBoolQuery(q.Get("fragment")),
 		FragmentSize:   strings.TrimSpace(firstNonEmpty(q.Get("fragment_size"), q.Get("fsize"))),
@@ -1083,6 +1105,8 @@ func parseAether(raw string) (model.Profile, error) {
 		APIAddress:     strings.TrimSpace(q.Get("api_address")),
 		APISNI:         strings.TrimSpace(q.Get("api_sni")),
 		APIHost:        strings.TrimSpace(q.Get("api_host")),
+		RouteBlock:     strings.TrimSpace(q.Get("route_block")),
+		RouteDirect:    strings.TrimSpace(q.Get("route_direct")),
 	}
 	if qrStr := strings.TrimSpace(q.Get("quick_reconnect")); qrStr != "" {
 		v := parseBoolQuery(qrStr)

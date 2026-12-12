@@ -327,19 +327,27 @@ func Serialize(p model.Profile) (string, error) {
 		if ac.ExitLocSecs > 0 {
 			q.Set("exit_loc_secs", strconv.Itoa(ac.ExitLocSecs))
 		}
+		if proto == "wg-over-masque" && ac.NAT64 != "" && !strings.EqualFold(ac.NAT64, "auto") {
+			q.Set("nat64", ac.NAT64)
+		}
 		if overMasque {
 			q.Set("transport", transport)
+			if transport != "h2" {
+				if ac.HandshakeVia != "" {
+					q.Set("handshake_via", ac.HandshakeVia)
+				}
+				if ac.Opener != "" && !strings.EqualFold(ac.Opener, "auto") {
+					q.Set("opener", ac.Opener)
+				}
+			}
 			if ac.NoQuicV2 {
 				q.Set("no_quic_v2", "1")
 			}
 			if ac.H2Peer != "" {
 				q.Set("h2_peer", ac.H2Peer)
 			}
-			if ac.MasqueSNI != "" && ac.MasqueSNI != "www.cloudflare.com" {
+			if ac.MasqueSNI != "" && !strings.EqualFold(ac.MasqueSNI, "auto") {
 				q.Set("sni", ac.MasqueSNI)
-			}
-			if ac.TLSVerify {
-				q.Set("tls_verify", "1")
 			}
 			if ac.Fragment {
 				q.Set("fragment", "1")
@@ -365,6 +373,18 @@ func Serialize(p model.Profile) (string, error) {
 			if ac.Fingerprint != "" && ac.Fingerprint != "chrome" {
 				q.Set("fingerprint", ac.Fingerprint)
 			}
+		}
+		if ac.TLSVerify {
+			q.Set("tls_verify", "1")
+		}
+		if ac.Insecure {
+			q.Set("insecure", "1")
+		}
+		if ac.RouteBlock != "" {
+			q.Set("route_block", ac.RouteBlock)
+		}
+		if ac.RouteDirect != "" {
+			q.Set("route_direct", ac.RouteDirect)
 		}
 		if twoHops {
 			if ac.OuterEndpoint != "" {

@@ -62,6 +62,7 @@ type RegisterRequest struct {
 	ECHDNS        string `json:"ech_dns,omitempty"`
 	ECHDomain     string `json:"ech_domain,omitempty"`
 	Fingerprint   string `json:"fingerprint,omitempty"`
+	Insecure      bool   `json:"insecure,omitempty"`
 	UseProxy      bool   `json:"use_proxy,omitempty"`
 	UpstreamURL   string `json:"-"`
 }
@@ -138,7 +139,7 @@ func RegisterKeys(
 	if _, err := os.Stat(binPath); err != nil {
 		return nil, errors.New("aether binary is not installed; download it in Core tab first")
 	}
-	registerKind, expectedFiles, err := normalizeRegisterKind(req.Kind)
+	_, expectedFiles, err := normalizeRegisterKind(req.Kind)
 	if err != nil {
 		return nil, err
 	}
@@ -155,46 +156,7 @@ func RegisterKeys(
 	}
 	defer os.RemoveAll(stageDir)
 
-	args := []string{
-		"--register", registerKind,
-		"--config", filepath.Join(stageDir, BaseConfigFile),
-		"--log-level", "info",
-	}
-	if v := safeVal(req.APIAddress); v != "" {
-		args = append(args, "--api-address", v)
-	}
-	if v := safeVal(req.APISNI); v != "" {
-		args = append(args, "--api-sni", v)
-	}
-	if v := safeVal(req.APIHost); v != "" {
-		args = append(args, "--api-host", v)
-	}
-	if req.Fragment {
-		args = append(args, "--fragment")
-		if v := safeVal(req.FragmentSize); v != "" {
-			args = append(args, "--fragment-size", v)
-		}
-		if v := safeVal(req.FragmentDelay); v != "" {
-			args = append(args, "--fragment-delay", v)
-		}
-	}
-	if req.ECH {
-		echDNS := safeVal(req.ECHDNS)
-		if echDNS == "" {
-			echDNS = DefaultECHDNS
-		}
-		echDomain := safeVal(req.ECHDomain)
-		if echDomain == "" {
-			echDomain = DefaultECHDomain
-		}
-		args = append(args, "--ech", "auto", "--ech-dns", echDNS, "--ech-domain", echDomain)
-	}
-	if strings.TrimSpace(req.Fingerprint) != "" {
-		args = append(args, FingerprintArgs(req.Fingerprint)...)
-	}
-	if req.UpstreamURL != "" {
-		args = append(args, "--upstream", req.UpstreamURL)
-	}
+	args := buildRegisterArgs(stageDir, req)
 
 	runCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -259,6 +221,57 @@ func RegisterKeys(
 	}
 
 	return ListKeys(aetherDir), nil
+}
+
+func buildRegisterArgs(stageDir string, req RegisterRequest) []string {
+	registerKind, _, err := normalizeRegisterKind(req.Kind)
+	if err != nil {
+		registerKind = "all"
+	}
+	args := []string{
+		"--register", registerKind,
+		"--config", filepath.Join(stageDir, BaseConfigFile),
+		"--log-level", "info",
+	}
+	if v := safeVal(req.APIAddress); v != "" {
+		args = append(args, "--api-address", v)
+	}
+	if v := safeVal(req.APISNI); v != "" {
+		args = append(args, "--api-sni", v)
+	}
+	if v := safeVal(req.APIHost); v != "" {
+		args = append(args, "--api-host", v)
+	}
+	if req.Fragment {
+		args = append(args, "--fragment")
+		if v := safeVal(req.FragmentSize); v != "" {
+			args = append(args, "--fragment-size", v)
+		}
+		if v := safeVal(req.FragmentDelay); v != "" {
+			args = append(args, "--fragment-delay", v)
+		}
+	}
+	if req.ECH {
+		echDNS := safeVal(req.ECHDNS)
+		if echDNS == "" {
+			echDNS = DefaultECHDNS
+		}
+		echDomain := safeVal(req.ECHDomain)
+		if echDomain == "" {
+			echDomain = DefaultECHDomain
+		}
+		args = append(args, "--ech", "auto", "--ech-dns", echDNS, "--ech-domain", echDomain)
+	}
+	if strings.TrimSpace(req.Fingerprint) != "" {
+		args = append(args, FingerprintArgs(req.Fingerprint)...)
+	}
+	if req.Insecure {
+		args = append(args, "--insecure")
+	}
+	if req.UpstreamURL != "" {
+		args = append(args, "--upstream", req.UpstreamURL)
+	}
+	return args
 }
 
 func normalizeRegisterKind(kind string) (string, []string, error) {

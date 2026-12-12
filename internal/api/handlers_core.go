@@ -425,8 +425,8 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 	if aetherProf != nil && !s.aether.Status().Installed {
 		return fmt.Errorf("Aether core is not installed; download or upload it in the Core tab first")
 	}
-	if aetherProf != nil && aether.NormalizeConfig(*aetherProf).PsiphonMode != "" && !s.psiphon.Status().Installed {
-		return fmt.Errorf("Psiphon core is not installed; download or upload it in the Core tab to use Aether Psiphon modes")
+	if aetherProf != nil && aether.NeedsPsiphon(aether.NormalizeConfig(*aetherProf)) && !s.psiphon.Status().Installed {
+		return fmt.Errorf("Psiphon core is not installed; download or upload it in the Core tab to use Aether Psiphon or --handshake-via region modes")
 	}
 	psiProf, psiUpstreamProf := config.FindActivePsiphonProfile(targetProfile, opts)
 	if psiProf != nil && !s.psiphon.Status().Installed {
@@ -566,10 +566,13 @@ func (s *Server) startActiveConfiguration(ctx context.Context) error {
 				LogLevel:    appSettings.Core.LogLevel,
 				UpstreamURL: step.UpstreamURL,
 			}
-			if aether.NormalizeConfig(*aetherProf).PsiphonMode != "" {
+			ac := aether.NormalizeConfig(*aetherProf)
+			if aether.NeedsPsiphon(ac) {
 				aetherOpts.PsiphonBinPath = s.psiphon.BinPath()
-				aetherOpts.PsiphonBindPort = aetherPort + 1
 				aetherOpts.PsiphonStateDir = filepath.Join(s.cfg.PsiphonDir(), "aether-state")
+				if ac.PsiphonMode == "chain" {
+					aetherOpts.PsiphonBindPort = aetherPort + 1
+				}
 			}
 			if step.UseSOMark && appSettings.TUN.SOFMark > 0 {
 				aetherOpts.SOMark = appSettings.TUN.SOFMark

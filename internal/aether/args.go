@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"runtime"
 	"strconv"
 	"strings"
@@ -91,6 +92,20 @@ func NormalizeConfig(p model.Profile) model.AetherProfileConfig {
 	default:
 		ac.Fingerprint = "chrome"
 	}
+	ac.Opener = strings.ToLower(strings.TrimSpace(ac.Opener))
+	switch ac.Opener {
+	case "stun", "quic-v2":
+	case "off", "none":
+		ac.Opener = "off"
+	default:
+		ac.Opener = "auto"
+	}
+	if kind, normVia := HandshakeViaKind(ac.HandshakeVia); kind == "region" {
+		ac.HandshakeVia = normVia
+	} else {
+		ac.HandshakeVia = strings.TrimSpace(ac.HandshakeVia)
+	}
+	ac.NAT64 = NormalizeNAT64(ac.NAT64)
 	ac.PsiphonMode = strings.ToLower(strings.TrimSpace(ac.PsiphonMode))
 	switch ac.PsiphonMode {
 	case "chain", "reverse", "only":
@@ -98,6 +113,135 @@ func NormalizeConfig(p model.Profile) model.AetherProfileConfig {
 		ac.PsiphonMode = ""
 	}
 	return ac
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// HandshakeViaKind classifies a --handshake-via value as "", "region", "proxy", or "invalid".
+func HandshakeViaKind(raw string) (kind string, normalized string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return "", ""
+	}
+	if len(trimmed) == 2 && isASCIIAlpha(trimmed[0]) && isASCIIAlpha(trimmed[1]) {
+		return "region", strings.ToUpper(trimmed)
+	}
+	u, err := url.Parse(trimmed)
+	if err == nil && u.Host != "" {
+		switch strings.ToLower(u.Scheme) {
+		case "socks5", "socks5h", "http", "https":
+			return "proxy", trimmed
+		}
+	}
+	return "invalid", trimmed
+}
+
+// NeedsPsiphon reports whether an Aether profile requires the psiphon-tunnel-core binary.
+func NeedsPsiphon(ac model.AetherProfileConfig) bool {
+	if strings.TrimSpace(ac.PsiphonMode) != "" && !strings.EqualFold(strings.TrimSpace(ac.PsiphonMode), "off") {
+		return true
+	}
+	if OverMasque(ac.Protocol) && !strings.EqualFold(strings.TrimSpace(ac.Transport), "h2") {
+		kind, _ := HandshakeViaKind(ac.HandshakeVia)
+		return kind == "region"
+	}
+	return false
+}
+
+// NormalizeNAT64 normalizes a --nat64 setting ("", "off", or comma-separated countries / IPv6 /96 prefixes).
+func NormalizeNAT64(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, "auto") || strings.HasPrefix(trimmed, "-") {
+		return ""
+	}
+	if strings.EqualFold(trimmed, "off") {
+		return "off"
+	}
+	tokens := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	seen := make(map[string]bool, len(tokens))
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || strings.HasPrefix(tok, "-") {
+			continue
+		}
+		if len(tok) == 2 && isASCIIAlpha(tok[0]) && isASCIIAlpha(tok[1]) {
+			tok = strings.ToUpper(tok)
+		}
+		if !seen[tok] {
+			seen[tok] = true
+			out = append(out, tok)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// NormalizeMasqueSNI normalizes a single or comma-separated --masque-sni list (empty for blank or "auto").
+func NormalizeMasqueSNI(raw string) (string, error) {
+	tokens := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	cleaned := make([]string, 0, len(tokens))
+	seen := make(map[string]bool, len(tokens))
+	hasAuto := false
+	for _, tok := range tokens {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			return "", fmt.Errorf("invalid --masque-sni entry %q", tok)
+		}
+		if strings.EqualFold(tok, "auto") {
+			hasAuto = true
+			continue
+		}
+		low := strings.ToLower(tok)
+		if !seen[low] {
+			seen[low] = true
+			cleaned = append(cleaned, tok)
+		}
+	}
+	if len(cleaned) == 0 {
+		return "", nil
+	}
+	if hasAuto {
+		return "", errors.New("--masque-sni cannot combine 'auto' with custom domain names")
+	}
+	return strings.Join(cleaned, ","), nil
+}
+
+func normalizeRouteList(raw string) string {
+	tokens := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r'
+	})
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || strings.HasPrefix(tok, "-") {
+			continue
+		}
+		out = append(out, tok)
+	}
+	return strings.Join(out, ",")
+}
+
+func isIPv6AddressOrEndpoint(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	host := trimmed
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		host = h
+	}
+	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	ip := net.ParseIP(host)
+	return ip != nil && ip.To4() == nil
 }
 
 // OverMasque reports whether the Aether protocol uses a MASQUE carrier.
@@ -207,7 +351,7 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 			if strings.HasPrefix(low, "--tor") {
 				return nil, fmt.Errorf("flag %q is disabled (Tor integration is not enabled in c2ray)", tok)
 			}
-			if strings.HasPrefix(low, "--psiphon") {
+			if strings.HasPrefix(low, "--psiphon") || strings.HasPrefix(low, "--handshake-via") {
 				hasCustomPsiphon = true
 			}
 		}
@@ -236,7 +380,13 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 			"--bind", fmt.Sprintf("127.0.0.1:%d", listenPort),
 			"--psiphon-only",
 		}
-		args = appendPsiphonFlags(args, ac, opts)
+		args = appendPsiphonFlags(args, ac, opts, true)
+		if v := normalizeRouteList(ac.RouteBlock); v != "" {
+			args = append(args, "--route-block", v)
+		}
+		if v := normalizeRouteList(ac.RouteDirect); v != "" {
+			args = append(args, "--route-direct", v)
+		}
 		if opts.UpstreamURL != "" {
 			args = append(args, "--upstream", opts.UpstreamURL)
 		} else if opts.SOMark > 0 && runtime.GOOS == "linux" {
@@ -253,6 +403,38 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 		ac.Transport = "h2"
 	}
 
+	overMasque := OverMasque(ac.Protocol)
+	overH2 := overMasque && ac.Transport == "h2"
+
+	var handshakeKind, normHandshakeVia string
+	if ac.HandshakeVia != "" {
+		handshakeKind, normHandshakeVia = HandshakeViaKind(ac.HandshakeVia)
+		if !opts.ScanOnly {
+			if handshakeKind == "invalid" {
+				return nil, errors.New("--handshake-via requires a 2-letter region code (e.g. DE) or a socks5:// / http:// proxy URL")
+			}
+			if !overMasque {
+				return nil, errors.New("--handshake-via requires an HTTP/3 MASQUE protocol (masque, wg-over-masque, or mim)")
+			}
+			if overH2 || ac.PsiphonMode == "reverse" {
+				return nil, errors.New("--handshake-via requires HTTP/3 (QUIC Connection Migration) and cannot be combined with HTTP/2 or --psiphon-reverse")
+			}
+			if ac.IPVersion == "v6" {
+				return nil, errors.New("--handshake-via requires IPv4 gateways and cannot be used with IPv6-only (-6)")
+			}
+			if handshakeKind == "proxy" && opts.UpstreamURL != "" {
+				return nil, errors.New("--handshake-via with a proxy URL cannot be combined with an upstream relay (--upstream)")
+			}
+			if (ac.Protocol == "masque" && isIPv6AddressOrEndpoint(p.Address)) ||
+				(TwoHops(ac.Protocol) && isIPv6AddressOrEndpoint(ac.OuterEndpoint)) {
+				return nil, errors.New("--handshake-via requires an IPv4 gateway endpoint")
+			}
+		} else {
+			// Ensure endpoint scans only probe IPv4 gateways compatible with --handshake-via.
+			ac.IPVersion = "v4"
+		}
+	}
+
 	args := []string{
 		"--bind", fmt.Sprintf("127.0.0.1:%d", listenPort),
 	}
@@ -260,7 +442,7 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 		args = append(args, "--config", opts.ConfigPath)
 	}
 
-	// Protocol mapping matching CluvexStudio/Aether v2.4.0 CLI:
+	// Protocol mapping matching CluvexStudio/Aether v2.5.0 CLI:
 	coreProto := ac.Protocol
 	if ac.Protocol == "wg-over-masque" || ac.Protocol == "gool" {
 		coreProto = "gool"
@@ -269,11 +451,12 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 	if ac.Protocol == "gool" {
 		args = append(args, "--gool-classic")
 	}
+	if ac.Protocol == "wg-over-masque" && ac.NAT64 != "" {
+		args = append(args, "--nat64", ac.NAT64)
+	}
 
 	args = append(args, "--scan", ac.ScanMode)
 
-	overMasque := OverMasque(ac.Protocol)
-	overH2 := overMasque && ac.Transport == "h2"
 	if ac.Noize != "" && ac.Noize != "auto" && !overH2 {
 		args = append(args, "--noize", ac.Noize)
 	}
@@ -290,13 +473,12 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 	}
 
 	if overMasque {
-		sni := safeVal(ac.MasqueSNI)
-		if sni == "" {
-			sni = DefaultMasqueSNI
+		sniList, err := NormalizeMasqueSNI(ac.MasqueSNI)
+		if err != nil {
+			return nil, err
 		}
-		args = append(args, "--masque-sni", sni)
-		if ac.TLSVerify {
-			args = append(args, "--tls-verify")
+		if sniList != "" {
+			args = append(args, "--masque-sni", sniList)
 		}
 		if overH2 {
 			args = append(args, "--h2")
@@ -305,10 +487,22 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 			}
 		} else {
 			args = append(args, "--h3")
-			if ac.NoQuicV2 {
+			if normHandshakeVia != "" && !opts.ScanOnly {
+				args = append(args, "--handshake-via", normHandshakeVia)
+			}
+			if ac.Opener != "" && ac.Opener != "auto" {
+				args = append(args, "--opener", ac.Opener)
+			}
+			if ac.NoQuicV2 && (ac.Opener == "" || ac.Opener == "auto") {
 				args = append(args, "--no-quic-v2")
 			}
 		}
+	}
+	if ac.TLSVerify {
+		args = append(args, "--tls-verify")
+	}
+	if ac.Insecure {
+		args = append(args, "--insecure")
 	}
 
 	// Fragment, ECH, and TLS Fingerprint apply to MASQUE handshakes AND WARP API calls on every protocol.
@@ -447,6 +641,13 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 		args = append(args, "--quick-reconnect")
 	}
 
+	if v := normalizeRouteList(ac.RouteBlock); v != "" {
+		args = append(args, "--route-block", v)
+	}
+	if v := normalizeRouteList(ac.RouteDirect); v != "" {
+		args = append(args, "--route-direct", v)
+	}
+
 	// Upstream proxy or Linux TUN mark
 	if opts.UpstreamURL != "" {
 		args = append(args, "--upstream", opts.UpstreamURL)
@@ -464,14 +665,16 @@ func BuildArgs(p model.Profile, opts RunOptions) ([]string, error) {
 		} else {
 			args = append(args, "--psiphon-reverse")
 		}
-		args = appendPsiphonFlags(args, ac, opts)
+		args = appendPsiphonFlags(args, ac, opts, true)
+	} else if !opts.ScanOnly && NeedsPsiphon(ac) {
+		args = appendPsiphonFlags(args, ac, opts, false)
 	}
 
 	args = append(args, "--log-level", logLevel)
 	return args, nil
 }
 
-func appendPsiphonFlags(args []string, ac model.AetherProfileConfig, opts RunOptions) []string {
+func appendPsiphonFlags(args []string, ac model.AetherProfileConfig, opts RunOptions, includeRegion bool) []string {
 	if opts.PsiphonBinPath != "" {
 		args = append(args, "--psiphon-bin", opts.PsiphonBinPath)
 	}
@@ -482,8 +685,10 @@ func appendPsiphonFlags(args []string, ac model.AetherProfileConfig, opts RunOpt
 		return args
 	}
 	pc := ac.Psiphon
-	if region := strings.ToUpper(strings.TrimSpace(pc.Region)); len(region) == 2 {
-		args = append(args, "--psiphon-region", region)
+	if includeRegion {
+		if region := strings.ToUpper(strings.TrimSpace(pc.Region)); len(region) == 2 {
+			args = append(args, "--psiphon-region", region)
+		}
 	}
 	if mode := strings.ToLower(strings.TrimSpace(pc.Mode)); mode == "cdn" || mode == "direct" {
 		args = append(args, "--psiphon-mode", mode)

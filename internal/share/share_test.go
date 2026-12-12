@@ -116,8 +116,9 @@ func TestParseAndRoundTripAether(t *testing.T) {
 	masqueURI := "aether://162.159.192.1:443?protocol=masque&transport=h2&scan=turbo&noize=aggressive&ip=both&sni=www.cloudflare.com&fp=firefox&fragment=1&fsize=20-40&fdelay=5-15&ech=1&ech_dns=udp%3A%2F%2F1.1.1.1&ech_domain=cloudflare-ech.com&exit_loc=!IR%2CAZ&dns=1.1.1.1&perf=high&zt_team=acme&api_sni=api.cf.test#Aether+MASQUE+H2"
 	twoHopURI := "aether://?protocol=wg-over-masque&outer=162.159.193.1:443&inner=162.159.195.1:2408&scan=verified&noize=gfw&keepalive=25&quick_reconnect=1#Aether+Gool+2Hop"
 	psiAetherURI := "aether://162.159.192.1:443?protocol=masque&transport=h2&psiphon=chain&psiphon_region=DE&psiphon_mode=cdn&psiphon_cdn_sets=built-in-cloudflare,built-in-fastly#Aether+Psiphon"
+	v250AetherURI := "aether://?protocol=wg-over-masque&transport=h3&handshake_via=DE&nat64=GB%2CNL&opener=stun&sni=www.cloudflare.com%2Ccdnjs.cloudflare.com&insecure=1&route_block=keyword%3Adoubleclick&route_direct=private#Aether+v2.5.0"
 
-	for _, raw := range []string{masqueURI, twoHopURI, psiAetherURI} {
+	for _, raw := range []string{masqueURI, twoHopURI, psiAetherURI, v250AetherURI} {
 		p, err := ParseLine(raw)
 		if err != nil {
 			t.Fatalf("ParseLine(%s) failed: %v", raw, err)
@@ -136,6 +137,17 @@ func TestParseAndRoundTripAether(t *testing.T) {
 		if Fingerprint(p) != Fingerprint(reparsed) {
 			t.Fatalf("aether fingerprint mismatch:\norig=%+v\nre=%+v", p.Settings.Aether, reparsed.Settings.Aether)
 		}
+	}
+
+	p250, err := ParseLine(v250AetherURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ac250 := p250.Settings.Aether
+	if ac250.HandshakeVia != "DE" || ac250.NAT64 != "GB,NL" || ac250.Opener != "stun" ||
+		ac250.MasqueSNI != "www.cloudflare.com,cdnjs.cloudflare.com" || !ac250.Insecure ||
+		ac250.RouteBlock != "keyword:doubleclick" || ac250.RouteDirect != "private" {
+		t.Fatalf("unexpected v2.5.0 parsed aether fields: %+v", ac250)
 	}
 
 	p, err := ParseLine(masqueURI)

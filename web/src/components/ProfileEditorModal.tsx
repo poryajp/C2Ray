@@ -1225,10 +1225,31 @@ export function ProfileEditorModal({
       const overMasque =
         ap === "masque" || ap === "mim" || ap === "wg-over-masque";
       const twoHops = ap === "gool" || ap === "mim" || ap === "wg-over-masque";
+      const rawSNI = aetherCfg.masque_sni?.trim();
+      const cleanedSNI =
+        rawSNI && rawSNI.toLowerCase() !== "auto" ? rawSNI : undefined;
+      const rawNAT64 = aetherCfg.nat64?.trim();
+      const cleanedNAT64 =
+        ap === "wg-over-masque" && rawNAT64 && rawNAT64.toLowerCase() !== "auto"
+          ? rawNAT64
+          : undefined;
+      const openerVal =
+        overMasque && tr !== "h2" && aetherCfg.opener && aetherCfg.opener !== "auto"
+          ? aetherCfg.opener
+          : undefined;
       const cleanedAether: AetherProfileConfig = {
         protocol: ap,
         transport: overMasque ? tr : undefined,
-        no_quic_v2: overMasque && tr !== "h2" && aetherCfg.no_quic_v2 ? true : undefined,
+        handshake_via:
+          overMasque && tr !== "h2"
+            ? aetherCfg.handshake_via?.trim() || undefined
+            : undefined,
+        nat64: cleanedNAT64,
+        opener: openerVal,
+        no_quic_v2:
+          overMasque && tr !== "h2" && !openerVal && aetherCfg.no_quic_v2
+            ? true
+            : undefined,
         scan_mode: aetherCfg.scan_mode || "balanced",
         noize: aetherCfg.noize || "auto",
         ip_version: aetherCfg.ip_version || "v4",
@@ -1236,8 +1257,9 @@ export function ProfileEditorModal({
         outer_endpoint: twoHops ? aetherCfg.outer_endpoint?.trim() || undefined : undefined,
         inner_endpoint: twoHops ? aetherCfg.inner_endpoint?.trim() || undefined : undefined,
         h2_peer: overMasque ? aetherCfg.h2_peer?.trim() || undefined : undefined,
-        masque_sni: aetherCfg.masque_sni?.trim() || undefined,
+        masque_sni: cleanedSNI,
         tls_verify: aetherCfg.tls_verify || undefined,
+        insecure: aetherCfg.insecure || undefined,
         fingerprint: aetherCfg.fingerprint?.trim() || undefined,
         fragment: aetherCfg.fragment || undefined,
         fragment_size: aetherCfg.fragment ? aetherCfg.fragment_size?.trim() || undefined : undefined,
@@ -1264,6 +1286,8 @@ export function ProfileEditorModal({
         api_address: aetherCfg.api_address?.trim() || undefined,
         api_sni: aetherCfg.api_sni?.trim() || undefined,
         api_host: aetherCfg.api_host?.trim() || undefined,
+        route_block: aetherCfg.route_block?.trim() || undefined,
+        route_direct: aetherCfg.route_direct?.trim() || undefined,
         custom_args: aetherCfg.custom_args?.trim() || undefined,
         psiphon_mode: aetherCfg.psiphon_mode || undefined,
         psiphon:
@@ -2212,6 +2236,7 @@ export function ProfileEditorModal({
               />
             ) : protocol === "aether" ? (
               <AetherGeneralSection
+                idPrefix={idPrefix}
                 address={address}
                 port={port}
                 onChangeAddress={setAddress}
@@ -2220,6 +2245,9 @@ export function ProfileEditorModal({
                 onChangeCfg={setAetherCfg}
                 aetherInstalled={aetherInstalled}
                 aetherScanEvent={aetherScanEvent}
+                psiphonInstalled={Boolean(psiphonStatus?.installed)}
+                psiphonAvailableRegions={psiphonStatus?.available_regions || []}
+                dialerProxyID={dialerProxyID}
                 buildPayload={buildPayload}
               />
             ) : protocol === "psiphon" ? (

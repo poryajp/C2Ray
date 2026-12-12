@@ -1,9 +1,13 @@
 import {
+  AlertTriangle,
   ArrowRight,
   Copy,
+  Globe,
+  Info,
   Link2,
   Radar,
   RefreshCw,
+  Route,
   Shield,
   Terminal,
   XCircle,
@@ -67,7 +71,45 @@ function splitEndpointHostPort(ep: string): { host: string; port: number } {
   return { host: trimmed, port: 443 };
 }
 
+const DEFAULT_HANDSHAKE_REGIONS = [
+  "DE",
+  "NL",
+  "GB",
+  "FR",
+  "US",
+  "SE",
+  "CH",
+  "FI",
+  "AT",
+  "PL",
+  "CA",
+  "JP",
+  "SG",
+];
+
+const NAT64_COUNTRIES = ["NL", "GB", "FI", "US"];
+
+const CLOUDFLARE_SNI_POOL = [
+  "www.cloudflare.com",
+  "cdnjs.cloudflare.com",
+  "imagedelivery.net",
+  "static.cloudflareinsights.com",
+  "developers.cloudflare.com",
+  "blog.cloudflare.com",
+  "speed.cloudflare.com",
+  "dash.cloudflare.com",
+  "consumer-masque.cloudflareclient.com",
+];
+
+function splitCommaTokens(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function AetherGeneralSection({
+  idPrefix,
   address,
   port,
   onChangeAddress,
@@ -76,9 +118,13 @@ export function AetherGeneralSection({
   onChangeCfg,
   aetherInstalled,
   aetherScanEvent,
+  psiphonInstalled = false,
+  psiphonAvailableRegions = [],
+  dialerProxyID = "",
   buildPayload,
 }: Pick<
   AetherEditorTabsProps,
+  | "idPrefix"
   | "address"
   | "port"
   | "onChangeAddress"
@@ -87,6 +133,9 @@ export function AetherGeneralSection({
   | "onChangeCfg"
   | "aetherInstalled"
   | "aetherScanEvent"
+  | "psiphonInstalled"
+  | "psiphonAvailableRegions"
+  | "dialerProxyID"
   | "buildPayload"
 >) {
   const { pushToast } = useToast();
@@ -100,6 +149,41 @@ export function AetherGeneralSection({
   const twoHops =
     proto === "gool" || proto === "mim" || proto === "wg-over-masque";
   const isH2 = overMasque && transport === "h2";
+  const openerVal = cfg.opener || "auto";
+  const ipVer = cfg.ip_version || "v4";
+  const handshakeVal = (cfg.handshake_via || "").trim();
+  const handshakeIsRegion = /^[A-Za-z]{2}$/.test(handshakeVal);
+  const handshakeIsProxy = handshakeVal.includes("://");
+  const handshakeRegions = Array.from(
+    new Set([
+      ...DEFAULT_HANDSHAKE_REGIONS,
+      ...psiphonAvailableRegions
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => /^[A-Z]{2}$/.test(c)),
+    ]),
+  );
+
+  const nat64Raw = (cfg.nat64 || "").trim();
+  const nat64Tokens = splitCommaTokens(nat64Raw);
+  const nat64IsAuto = nat64Raw === "" || nat64Raw.toLowerCase() === "auto";
+  const nat64IsOff = nat64Raw.toLowerCase() === "off";
+
+  function toggleNat64Country(cc: string) {
+    if (nat64IsOff || nat64IsAuto) {
+      onChangeCfg((prev) => ({ ...prev, nat64: cc }));
+      return;
+    }
+    const existingUpper = new Set(nat64Tokens.map((x) => x.toUpperCase()));
+    if (existingUpper.has(cc)) {
+      const next = nat64Tokens.filter((x) => x.toUpperCase() !== cc);
+      onChangeCfg((prev) => ({ ...prev, nat64: next.join(",") }));
+    } else {
+      onChangeCfg((prev) => ({
+        ...prev,
+        nat64: [...nat64Tokens, cc].join(","),
+      }));
+    }
+  }
 
   async function handleRunScan() {
     if (!aetherInstalled) {
@@ -257,8 +341,11 @@ export function AetherGeneralSection({
                 />
                 <span>{t("aether.quickReconnect")}</span>
               </label>
-              {overMasque && !isH2 && (
-                <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+              {overMasque && !isH2 && openerVal === "auto" && (
+                <label
+                  className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]"
+                  title={t("aether.disableQuicV2Hint")}
+                >
                   <input
                     type="checkbox"
                     checked={Boolean(cfg.no_quic_v2)}
@@ -274,6 +361,275 @@ export function AetherGeneralSection({
               )}
             </div>
           </div>
+
+          {overMasque && !isH2 && (
+            <div className="grid gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 p-3 sm:grid-cols-2">
+              <label
+                htmlFor={`${idPrefix}-aether-opener`}
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                {t("aether.opener")}
+                <select
+                  id={`${idPrefix}-aether-opener`}
+                  value={openerVal}
+                  aria-describedby={`${idPrefix}-aether-opener-hint`}
+                  onChange={(e) =>
+                    onChangeCfg((prev) => ({ ...prev, opener: e.target.value }))
+                  }
+                  className="c2ray-input mt-1 text-xs"
+                >
+                  <option value="auto">{t("aether.openerAuto")}</option>
+                  <option value="stun">{t("aether.openerStun")}</option>
+                  <option value="quic-v2">{t("aether.openerQuicV2")}</option>
+                  <option value="off">{t("aether.openerOff")}</option>
+                </select>
+              </label>
+              <p
+                id={`${idPrefix}-aether-opener-hint`}
+                className="self-center text-[11px] leading-relaxed text-[var(--text-muted)]"
+              >
+                {t("aether.openerHint")}
+              </p>
+            </div>
+          )}
+
+          {overMasque && (
+            <fieldset className="space-y-2.5 rounded-2xl border border-violet-500/25 bg-violet-500/6 p-3.5">
+              <legend className="inline-flex items-center gap-1.5 px-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <Globe className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" />
+                {t("aether.handshakeViaLegend")}
+              </legend>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {t("aether.handshakeViaDesc")}
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeCfg((prev) => ({ ...prev, handshake_via: "" }))
+                  }
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    handshakeVal === ""
+                      ? "border-[var(--brand-primary)] bg-cyan-500/15 text-[var(--brand-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t("aether.handshakeViaOff")}
+                </button>
+                {handshakeRegions.map((cc) => {
+                  const active = handshakeVal.toUpperCase() === cc;
+                  return (
+                    <button
+                      key={cc}
+                      type="button"
+                      onClick={() =>
+                        onChangeCfg((prev) => ({
+                          ...prev,
+                          handshake_via: active ? "" : cc,
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "border-violet-500/60 bg-violet-500/18 text-violet-700 dark:text-violet-300"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <CountryFlag code={cc} className="h-3 w-4" />
+                      <span>{cc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${idPrefix}-aether-handshake-via`}
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  {t("aether.handshakeViaInput")}
+                </label>
+                <input
+                  id={`${idPrefix}-aether-handshake-via`}
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={cfg.handshake_via || ""}
+                  aria-describedby={`${idPrefix}-aether-handshake-via-hint`}
+                  onChange={(e) =>
+                    onChangeCfg((prev) => ({
+                      ...prev,
+                      handshake_via: e.target.value,
+                    }))
+                  }
+                  placeholder="DE or socks5://127.0.0.1:1080"
+                  className="c2ray-input mt-1 font-mono text-xs"
+                />
+                <p
+                  id={`${idPrefix}-aether-handshake-via-hint`}
+                  className="mt-1 text-[11px] text-[var(--text-muted)]"
+                >
+                  {t("aether.handshakeViaHint")}
+                </p>
+              </div>
+
+              {handshakeVal !== "" && isH2 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 p-2 text-[11px] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {t("aether.handshakeViaH2Warn")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeCfg((prev) => ({ ...prev, transport: "h3" }))
+                    }
+                    className="rounded-lg bg-amber-500/25 px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-500/35 dark:bg-amber-500/20 dark:text-amber-200"
+                  >
+                    {t("aether.switchToH3")}
+                  </button>
+                </div>
+              )}
+
+              {handshakeVal !== "" && ipVer === "v6" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 p-2 text-[11px] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {t("aether.handshakeViaV6Warn")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeCfg((prev) => ({ ...prev, ip_version: "v4" }))
+                    }
+                    className="rounded-lg bg-amber-500/25 px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-500/35 dark:bg-amber-500/20 dark:text-amber-200"
+                  >
+                    {t("aether.switchToIPv4")}
+                  </button>
+                </div>
+              )}
+
+              {handshakeVal !== "" && cfg.psiphon_mode === "reverse" && (
+                <div className="flex items-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 p-2 text-[11px] text-[var(--status-danger)]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("aether.handshakeViaReverseWarn")}</span>
+                </div>
+              )}
+
+              {handshakeIsRegion && !psiphonInstalled && (
+                <div className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 p-2 text-[11px] text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("psi.notInstalledBadge")}</span>
+                </div>
+              )}
+
+              {handshakeIsProxy && Boolean(dialerProxyID) && (
+                <div className="flex items-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 p-2 text-[11px] text-[var(--status-danger)]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("aether.handshakeViaProxyUpstreamWarn")}</span>
+                </div>
+              )}
+            </fieldset>
+          )}
+
+          {proto === "wg-over-masque" && (
+            <fieldset className="space-y-2.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/6 p-3.5">
+              <legend className="inline-flex items-center gap-1.5 px-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <Globe className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                {t("aether.nat64Legend")}
+              </legend>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {t("aether.nat64Desc")}
+              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeCfg((prev) => ({ ...prev, nat64: "" }))
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    nat64IsAuto
+                      ? "border-[var(--brand-primary)] bg-cyan-500/15 text-[var(--brand-primary)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t("aether.nat64Auto")}
+                </button>
+                {NAT64_COUNTRIES.map((cc) => {
+                  const active =
+                    !nat64IsAuto &&
+                    !nat64IsOff &&
+                    nat64Tokens.some((tok) => tok.toUpperCase() === cc);
+                  return (
+                    <button
+                      key={cc}
+                      type="button"
+                      onClick={() => toggleNat64Country(cc)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "border-emerald-500/60 bg-emerald-500/18 text-emerald-700 dark:text-emerald-300"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <CountryFlag code={cc} className="h-3 w-4" />
+                      <span>{cc}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeCfg((prev) => ({ ...prev, nat64: "off" }))
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    nat64IsOff
+                      ? "border-amber-500/60 bg-amber-500/18 text-amber-800 dark:text-amber-300"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {t("aether.nat64Off")}
+                </button>
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${idPrefix}-aether-nat64`}
+                  className="block text-xs font-medium text-[var(--text-secondary)]"
+                >
+                  {t("aether.nat64Input")}
+                </label>
+                <input
+                  id={`${idPrefix}-aether-nat64`}
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={cfg.nat64 || ""}
+                  aria-describedby={`${idPrefix}-aether-nat64-hint`}
+                  onChange={(e) =>
+                    onChangeCfg((prev) => ({ ...prev, nat64: e.target.value }))
+                  }
+                  placeholder="GB or NL,GB or 2a00:1098:2b::1:0:0/96"
+                  className="c2ray-input mt-1 font-mono text-xs"
+                />
+                <p
+                  id={`${idPrefix}-aether-nat64-hint`}
+                  className="mt-1 text-[11px] text-[var(--text-muted)]"
+                >
+                  {t("aether.nat64Hint")}
+                </p>
+              </div>
+
+              {handshakeVal !== "" && nat64IsAuto && (
+                <div className="flex items-start gap-1.5 rounded-xl border border-cyan-500/35 bg-cyan-500/10 p-2 text-[11px] text-[var(--text-secondary)]">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--brand-primary)]" />
+                  <span>{t("aether.nat64WithHandshakeNote")}</span>
+                </div>
+              )}
+            </fieldset>
+          )}
 
           {/* Endpoint pinning or auto-scan */}
           <fieldset className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 p-3.5">
@@ -480,22 +836,35 @@ export function AetherExtraTabPanels({
         hidden={activeTab !== "security"}
       >
         <div className="space-y-4 pt-1">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-[var(--text-secondary)]">
-              MASQUE SNI (<code className="font-mono">--masque-sni</code>)
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={`${idPrefix}-aether-masque-sni`}
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                {t("aether.masqueSniLabel")}
+              </label>
               <input
+                id={`${idPrefix}-aether-masque-sni`}
                 type="text"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
                 value={cfg.masque_sni || ""}
+                aria-describedby={`${idPrefix}-aether-masque-sni-hint`}
                 onChange={(e) =>
                   onChangeCfg((prev) => ({ ...prev, masque_sni: e.target.value }))
                 }
-                placeholder="www.cloudflare.com"
+                placeholder="auto (www.cloudflare.com, cdnjs.cloudflare.com, ...)"
                 className="c2ray-input mt-1 font-mono text-xs"
               />
-            </label>
+              <p
+                id={`${idPrefix}-aether-masque-sni-hint`}
+                className="mt-1 text-[11px] text-[var(--text-muted)]"
+              >
+                {t("aether.masqueSniHint")}
+              </p>
+            </div>
 
             <label className="block text-xs font-medium text-[var(--text-secondary)]">
               {t("core.tlsFingerprint")}
@@ -515,16 +884,97 @@ export function AetherExtraTabPanels({
             </label>
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-            <input
-              type="checkbox"
-              checked={Boolean(cfg.tls_verify)}
-              onChange={(e) =>
-                onChangeCfg((prev) => ({ ...prev, tls_verify: e.target.checked }))
+          <div className="flex flex-wrap gap-1.5">
+            {(() => {
+              const sniRaw = (cfg.masque_sni || "").trim();
+              const sniAuto = sniRaw === "" || sniRaw.toLowerCase() === "auto";
+              const sniTokens = splitCommaTokens(sniRaw);
+              const sniSet = new Set(sniTokens.map((x) => x.toLowerCase()));
+              function toggleSni(host: string) {
+                if (sniAuto) {
+                  onChangeCfg((prev) => ({ ...prev, masque_sni: host }));
+                  return;
+                }
+                const low = host.toLowerCase();
+                if (sniSet.has(low)) {
+                  const next = sniTokens.filter((x) => x.toLowerCase() !== low);
+                  onChangeCfg((prev) => ({ ...prev, masque_sni: next.join(",") }));
+                } else {
+                  onChangeCfg((prev) => ({
+                    ...prev,
+                    masque_sni: [...sniTokens, host].join(","),
+                  }));
+                }
               }
-            />
-            <span>{t("aether.strictTlsVerify")}</span>
-          </label>
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeCfg((prev) => ({ ...prev, masque_sni: "" }))
+                    }
+                    className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      sniAuto
+                        ? "border-[var(--brand-primary)] bg-cyan-500/15 text-[var(--brand-primary)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {t("aether.masqueSniAuto")}
+                  </button>
+                  {CLOUDFLARE_SNI_POOL.map((host) => {
+                    const active = !sniAuto && sniSet.has(host.toLowerCase());
+                    return (
+                      <button
+                        key={host}
+                        type="button"
+                        onClick={() => toggleSni(host)}
+                        className={`rounded-lg border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                          active
+                            ? "border-[var(--brand-primary)] bg-cyan-500/15 text-[var(--brand-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {host}
+                      </button>
+                    );
+                  })}
+                </>
+              );
+            })()}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={Boolean(cfg.tls_verify)}
+                onChange={(e) =>
+                  onChangeCfg((prev) => ({ ...prev, tls_verify: e.target.checked }))
+                }
+              />
+              <span>{t("aether.strictTlsVerify")}</span>
+            </label>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.insecure)}
+                  aria-describedby={`${idPrefix}-aether-insecure-hint`}
+                  onChange={(e) =>
+                    onChangeCfg((prev) => ({ ...prev, insecure: e.target.checked }))
+                  }
+                />
+                <span>{t("aether.skipRootCertVerify")}</span>
+              </label>
+              <p
+                id={`${idPrefix}-aether-insecure-hint`}
+                className="mt-1 pl-6 text-[10px] text-[var(--text-muted)]"
+              >
+                {t("aether.skipRootCertVerifyHint")}
+              </p>
+            </div>
+          </div>
 
           <fieldset className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 p-3.5">
             <legend className="px-1.5 text-xs font-semibold text-[var(--text-primary)]">
@@ -981,6 +1431,66 @@ export function AetherExtraTabPanels({
               />
               <span>{t("aether.enableGateway")}</span>
             </label>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {t("aether.ztCertVerifyNote")}
+            </p>
+          </fieldset>
+
+          {/* Aether Internal Routing */}
+          <fieldset className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 p-3.5">
+            <legend className="inline-flex items-center gap-1.5 px-1.5 text-xs font-semibold text-[var(--text-primary)]">
+              <Route className="h-3.5 w-3.5 text-[var(--brand-primary)]" />
+              {t("aether.internalRoutingLegend")}
+            </legend>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {t("aether.internalRoutingDesc")}
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label
+                htmlFor={`${idPrefix}-aether-route-block`}
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                {t("aether.routeBlock")}
+                <input
+                  id={`${idPrefix}-aether-route-block`}
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={cfg.route_block || ""}
+                  onChange={(e) =>
+                    onChangeCfg((prev) => ({
+                      ...prev,
+                      route_block: e.target.value,
+                    }))
+                  }
+                  placeholder="keyword:doubleclick,port:25"
+                  className="c2ray-input mt-1 font-mono text-xs"
+                />
+              </label>
+              <label
+                htmlFor={`${idPrefix}-aether-route-direct`}
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
+                {t("aether.routeDirect")}
+                <input
+                  id={`${idPrefix}-aether-route-direct`}
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={cfg.route_direct || ""}
+                  onChange={(e) =>
+                    onChangeCfg((prev) => ({
+                      ...prev,
+                      route_direct: e.target.value,
+                    }))
+                  }
+                  placeholder="private,10.0.0.0/8,bank.ir"
+                  className="c2ray-input mt-1 font-mono text-xs"
+                />
+              </label>
+            </div>
           </fieldset>
 
           {/* WARP API Overrides + Custom CLI */}

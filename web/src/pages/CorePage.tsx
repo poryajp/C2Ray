@@ -298,6 +298,7 @@ export function CorePage({
   const [regECH, setRegECH] = useState(false);
   const [regECHDNS, setRegECHDNS] = useState("");
   const [regECHDomain, setRegECHDomain] = useState("");
+  const [regInsecure, setRegInsecure] = useState(false);
   const [registeringKeys, setRegisteringKeys] = useState(false);
 
   // Psiphon core updater state
@@ -743,6 +744,7 @@ export function CorePage({
         ech: regECH || undefined,
         ech_dns: regECHDNS.trim() || undefined,
         ech_domain: regECHDomain.trim() || undefined,
+        insecure: regInsecure || undefined,
       });
       setAetherKeys(res.keys || []);
       pushToast(t("core.toastKeysRegistered"), "success");
@@ -1896,7 +1898,7 @@ export function CorePage({
                       <div className="text-[11px] font-medium text-[var(--text-muted)]">
                         {t("core.exitLocation")}
                       </div>
-                      <div className="mt-1 inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                         {aetherStatus.exit_country ? (
                           <>
                             <CountryFlag code={aetherStatus.exit_country} />
@@ -1904,6 +1906,20 @@ export function CorePage({
                           </>
                         ) : (
                           <span className="text-[var(--text-muted)]">{t("common.auto")}</span>
+                        )}
+                        {aetherStatus.handshake_via && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                            <span>{t("core.handshakeViaBadge")}:</span>
+                            {/^[A-Za-z]{2}$/.test(aetherStatus.handshake_via) && (
+                              <CountryFlag code={aetherStatus.handshake_via} className="h-3 w-4" />
+                            )}
+                            <span className="font-mono">{aetherStatus.handshake_via}</span>
+                          </span>
+                        )}
+                        {aetherStatus.nat64 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            {t("core.nat64Badge")}: {aetherStatus.nat64}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -2186,6 +2202,14 @@ export function CorePage({
                                 onChange={(e) => setRegECH(e.target.checked)}
                               />
                               <span>{t("core.echLabel")}</span>
+                            </label>
+                            <label className="inline-flex cursor-pointer items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={regInsecure}
+                                onChange={(e) => setRegInsecure(e.target.checked)}
+                              />
+                              <span>{t("core.regInsecure")}</span>
                             </label>
                           </div>
                           {regFragment && (

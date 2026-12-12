@@ -1372,6 +1372,54 @@ export function ServersPage({
                                     {ac.exit_loc}
                                   </span>
                                 )}
+                                {overMasque && trMode !== "h2" && ac?.handshake_via && (
+                                  <span
+                                    title={`HTTP/3 Handshake via: ${ac.handshake_via}`}
+                                    className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-700 dark:text-violet-300"
+                                  >
+                                    {/^[A-Za-z]{2}$/.test(ac.handshake_via.trim()) && (
+                                      <CountryFlag code={ac.handshake_via.trim()} className="h-2.5 w-3.5" />
+                                    )}
+                                    VIA:{/^[A-Za-z]{2}$/.test(ac.handshake_via.trim()) ? ac.handshake_via.trim().toUpperCase() : "PROXY"}
+                                  </span>
+                                )}
+                                {ap === "wg-over-masque" &&
+                                  ac?.nat64 &&
+                                  ac.nat64.toLowerCase() !== "auto" && (
+                                    <span
+                                      title={`Gool NAT64: ${ac.nat64}`}
+                                      className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300"
+                                    >
+                                      NAT64:{ac.nat64}
+                                    </span>
+                                  )}
+                                {overMasque &&
+                                  trMode !== "h2" &&
+                                  ac?.opener &&
+                                  ac.opener !== "auto" && (
+                                    <span
+                                      title={`HTTP/3 Opener: ${ac.opener}`}
+                                      className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300"
+                                    >
+                                      OPENER:{ac.opener}
+                                    </span>
+                                  )}
+                                {ac?.masque_sni && ac.masque_sni.includes(",") && (
+                                  <span
+                                    title={`Multi-SNI: ${ac.masque_sni}`}
+                                    className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--brand-primary)]"
+                                  >
+                                    MULTI-SNI
+                                  </span>
+                                )}
+                                {ac?.insecure && (
+                                  <span
+                                    title="Skip root certificate verification (--insecure)"
+                                    className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[var(--status-warning)]"
+                                  >
+                                    INSECURE
+                                  </span>
+                                )}
                                 {p.settings.dialer_proxy_id != null &&
                                   p.settings.dialer_proxy_id > 0 && (
                                     <span

@@ -245,44 +245,50 @@ func IsUDPOnlyTarget(p Profile) bool {
 
 // AetherProfileConfig stores all non-Tor options for the CluvexStudio/Aether WARP/MASQUE core.
 type AetherProfileConfig struct {
-	Protocol           string `json:"protocol,omitempty"`             // masque, wg, wg-over-masque, gool, mim
-	Transport          string `json:"transport,omitempty"`            // h3, h2
-	NoQuicV2           bool   `json:"no_quic_v2,omitempty"`           // --no-quic-v2
-	ScanMode           string `json:"scan_mode,omitempty"`            // turbo, balanced, thorough, verified, ironclad
-	Noize              string `json:"noize,omitempty"`                // auto, off, light, firewall, balanced, gfw, aggressive
-	IPVersion          string `json:"ip_version,omitempty"`           // v4, v6, both
-	QuickReconnect     *bool  `json:"quick_reconnect,omitempty"`      // nil/true => --quick-reconnect, false => --no-quick-reconnect
-	OuterEndpoint      string `json:"outer_endpoint,omitempty"`       // two-hop outer (wg-over-masque/gool/mim)
-	InnerEndpoint      string `json:"inner_endpoint,omitempty"`       // two-hop inner (wg-over-masque/gool/mim)
-	H2Peer             string `json:"h2_peer,omitempty"`              // --h2-peer
-	MasqueSNI          string `json:"masque_sni,omitempty"`           // --masque-sni
-	TLSVerify          bool   `json:"tls_verify,omitempty"`           // --tls-verify
-	Fingerprint        string `json:"fingerprint,omitempty"`          // chrome, chrome-120, firefox, semi-python, go
-	Fragment           bool   `json:"fragment,omitempty"`             // --fragment
-	FragmentSize       string `json:"fragment_size,omitempty"`        // --fragment-size
-	FragmentDelay      string `json:"fragment_delay,omitempty"`       // --fragment-delay
-	ECH                bool   `json:"ech,omitempty"`                  // --ech auto (or ech_config)
-	ECHConfig          string `json:"ech_config,omitempty"`           // optional base64 for --ech <base64>
-	ECHDNS             string `json:"ech_dns,omitempty"`              // --ech-dns
-	ECHDomain          string `json:"ech_domain,omitempty"`           // --ech-domain
-	DNS                string `json:"dns,omitempty"`                  // --dns
-	ExitLoc            string `json:"exit_loc,omitempty"`             // --exit-loc (e.g. !IR,AZ,RU or DE,NL)
-	ExitLocSecs        int    `json:"exit_loc_secs,omitempty"`        // --exit-loc-secs
-	Keepalive          int    `json:"keepalive,omitempty"`            // --keepalive (WireGuard)
-	NoProfileRetry     bool   `json:"no_profile_retry,omitempty"`     // --no-profile-retry (WireGuard)
-	NoDataCheck        bool   `json:"no_data_check,omitempty"`        // --no-data-check
-	ValidateSecs       int    `json:"validate_secs,omitempty"`        // --validate-secs
-	StartupSecs        int    `json:"startup_secs,omitempty"`         // --startup-secs
-	ReconnectSecs      int    `json:"reconnect_secs,omitempty"`       // --reconnect-secs
-	Perf               string `json:"perf,omitempty"`                 // "", low, medium, high
-	Team               string `json:"team,omitempty"`                 // --team (Cloudflare Zero Trust)
-	AccessClientID     string `json:"access_client_id,omitempty"`     // --access-id
-	AccessClientSecret string `json:"access_client_secret,omitempty"` // --access-secret
-	AccessToken        string `json:"access_token,omitempty"`         // --access-token
-	Gateway            bool   `json:"gateway,omitempty"`              // --gateway
-	APIAddress         string `json:"api_address,omitempty"`          // --api-address
-	APISNI             string `json:"api_sni,omitempty"`              // --api-sni
+	Protocol           string                `json:"protocol,omitempty"`             // masque, wg, wg-over-masque, gool, mim
+	Transport          string                `json:"transport,omitempty"`            // h3, h2
+	HandshakeVia       string                `json:"handshake_via,omitempty"`        // --handshake-via (2-letter region like DE or socks5:// / http:// proxy URL)
+	NAT64              string                `json:"nat64,omitempty"`                // --nat64 (auto/"", off, NL,GB,FI,US, or /96 prefixes)
+	Opener             string                `json:"opener,omitempty"`               // --opener (auto/"", stun, quic-v2, off)
+	NoQuicV2           bool                  `json:"no_quic_v2,omitempty"`           // --no-quic-v2
+	ScanMode           string                `json:"scan_mode,omitempty"`            // turbo, balanced, thorough, verified, ironclad
+	Noize              string                `json:"noize,omitempty"`                // auto, off, light, firewall, balanced, gfw, aggressive
+	IPVersion          string                `json:"ip_version,omitempty"`           // v4, v6, both
+	QuickReconnect     *bool                 `json:"quick_reconnect,omitempty"`      // nil/true => --quick-reconnect, false => --no-quick-reconnect
+	OuterEndpoint      string                `json:"outer_endpoint,omitempty"`       // two-hop outer (wg-over-masque/gool/mim)
+	InnerEndpoint      string                `json:"inner_endpoint,omitempty"`       // two-hop inner (wg-over-masque/gool/mim)
+	H2Peer             string                `json:"h2_peer,omitempty"`              // --h2-peer
+	MasqueSNI          string                `json:"masque_sni,omitempty"`           // --masque-sni (single, comma list, or auto)
+	TLSVerify          bool                  `json:"tls_verify,omitempty"`           // --tls-verify
+	Insecure           bool                  `json:"insecure,omitempty"`             // --insecure
+	Fingerprint        string                `json:"fingerprint,omitempty"`          // chrome, chrome-120, firefox, semi-python, go
+	Fragment           bool                  `json:"fragment,omitempty"`             // --fragment
+	FragmentSize       string                `json:"fragment_size,omitempty"`        // --fragment-size
+	FragmentDelay      string                `json:"fragment_delay,omitempty"`       // --fragment-delay
+	ECH                bool                  `json:"ech,omitempty"`                  // --ech auto (or ech_config)
+	ECHConfig          string                `json:"ech_config,omitempty"`           // optional base64 for --ech <base64>
+	ECHDNS             string                `json:"ech_dns,omitempty"`              // --ech-dns
+	ECHDomain          string                `json:"ech_domain,omitempty"`           // --ech-domain
+	DNS                string                `json:"dns,omitempty"`                  // --dns
+	ExitLoc            string                `json:"exit_loc,omitempty"`             // --exit-loc (e.g. !IR,AZ,RU or DE,NL)
+	ExitLocSecs        int                   `json:"exit_loc_secs,omitempty"`        // --exit-loc-secs
+	Keepalive          int                   `json:"keepalive,omitempty"`            // --keepalive (WireGuard)
+	NoProfileRetry     bool                  `json:"no_profile_retry,omitempty"`     // --no-profile-retry (WireGuard)
+	NoDataCheck        bool                  `json:"no_data_check,omitempty"`        // --no-data-check
+	ValidateSecs       int                   `json:"validate_secs,omitempty"`        // --validate-secs
+	StartupSecs        int                   `json:"startup_secs,omitempty"`         // --startup-secs
+	ReconnectSecs      int                   `json:"reconnect_secs,omitempty"`       // --reconnect-secs
+	Perf               string                `json:"perf,omitempty"`                 // "", low, medium, high
+	Team               string                `json:"team,omitempty"`                 // --team (Cloudflare Zero Trust)
+	AccessClientID     string                `json:"access_client_id,omitempty"`     // --access-id
+	AccessClientSecret string                `json:"access_client_secret,omitempty"` // --access-secret
+	AccessToken        string                `json:"access_token,omitempty"`         // --access-token
+	Gateway            bool                  `json:"gateway,omitempty"`              // --gateway
+	APIAddress         string                `json:"api_address,omitempty"`          // --api-address
+	APISNI             string                `json:"api_sni,omitempty"`              // --api-sni
 	APIHost            string                `json:"api_host,omitempty"`             // --api-host
+	RouteBlock         string                `json:"route_block,omitempty"`          // --route-block
+	RouteDirect        string                `json:"route_direct,omitempty"`         // --route-direct
 	PsiphonMode        string                `json:"psiphon_mode,omitempty"`         // "", off, chain, reverse, only
 	Psiphon            *PsiphonProfileConfig `json:"psiphon,omitempty"`              // optional Psiphon settings for Aether Psiphon modes
 	CustomArgs         string                `json:"custom_args,omitempty"`          // optional hand-written CLI flags override

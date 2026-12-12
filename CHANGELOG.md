@@ -5,6 +5,33 @@ All notable changes to **C2Ray** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-12
+
+### Added
+- **Foreign Exit IP via HTTP/3 Connection Migration (`--handshake-via`):**
+  - Added `HandshakeVia` support in `AetherProfileConfig`, CLI builder (`internal/aether/args.go`), share links (`aether://`), and UI (`AetherEditorTabs.tsx`, `CorePage.tsx`, `ServersPage.tsx`) supporting both 2-letter Psiphon regions (e.g. `DE`) and `socks5://` / `http://` proxy URLs.
+  - Added quick-select region chips with country flags, automatic `--psiphon-bin`/`--psiphon-dir` injection, and live inline compatibility warnings with one-click fixes (HTTP/2, IPv6, Psiphon Reverse, proxy/upstream conflict).
+- **Gool Exit Country Selection via NAT64 (`--nat64`):**
+  - Added `NAT64` support (`auto`, `NL`, `GB`, `FI`, `US`, custom IPv6 `/96` prefixes, or `off`) for `wg-over-masque`, along with live `through the NAT64 ...` log parsing in `internal/aether/manager.go`, status badges in `CorePage`, and row badges in `ServersPage`.
+- **HTTP/3 UDP Flow Opener (`--opener`):**
+  - Added `Opener` selection (`auto` with STUN + QUIC v2 enabled by default, `stun`, `quic-v2`, `off`) and scoped `--no-quic-v2` to `auto` mode.
+- **Multi-SNI & `auto` Cloudflare SNI Pool (`--masque-sni`):**
+  - Added multi-SNI comma-list normalization (`NormalizeMasqueSNI`) and clickable Cloudflare SNI pool chips in the Profile Editor Security tab.
+- **Root Certificate Verification Skip (`--insecure`):**
+  - Added `--insecure` toggle for Zero Trust login, WARP API, DoH, and WARP key registration (`CorePage`, `internal/aether/identity.go`), plus Zero Trust TLS verification notice in the editor.
+- **Aether Internal Routing (`--route-block`, `--route-direct`):**
+  - Added internal routing inputs and CLI emission across standard runs and `psiphon_mode="only"` (also enforced on Aether's Psiphon port in v2.5.0).
+- **Share URI Round-Trip & 4-Language i18n:**
+  - Updated `internal/share/parser.go`, `internal/share/serializer.go`, and `en`/`fa`/`ru`/`zh` dictionaries with full test coverage (`internal/aether/aether_test.go`, `internal/share/share_test.go`).
+
+### Changed
+- **Default `--masque-sni` Behaviour:** Stopped forcing `--masque-sni www.cloudflare.com` when blank or `auto` so Aether v2.5.0 uses its built-in multi-SNI rotation pool.
+- **Cross-Protocol TLS Flags:** Applied `--tls-verify` and `--insecure` across all Aether protocols (not only MASQUE).
+- **Deterministic Psiphon Binary Injection (`NeedsPsiphon`):** Extended Psiphon binary check and `--psiphon-bin` injection across `handlers_core.go`, `handlers_aether.go`, `manager.go`, `tester.go`, and `CustomArgs` to match Aether v2.5.0 no longer loading `psiphon-tunnel-core` from CWD.
+
+### Fixed
+- **Aether v2.5.0 SOCKS5 Readiness Probing (`ProbeSOCKS5Ready` / `waitForAetherSOCKS5Ready`):** Replaced plain TCP connect probing with a 3-byte SOCKS5 NO-AUTH greeting check so Aether v2.5.0's pre-bound `--bind` listener does not report `ready` or trigger premature latency/speed tests before scanning or handoff finishes.
+
 ## [0.5.1] - 2026-12-10
 
 ### Added
@@ -146,6 +173,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial public release of **C2Ray** (`v0.1.0`): single-binary Go + embedded React 19/TypeScript web control plane for Xray-core and Aether (Cloudflare WARP / MASQUE).
 - Full protocol support (`vless`, `vmess`, `trojan`, `shadowsocks`, `hysteria2`, `wireguard`, `socks`, `http`, `aether`, custom JSON), bidirectional Chain Proxy, Subscriptions, Routing Rules & Route Tester, Observatory Balancers, Auto-Failover, Extra Multi-Port Inbounds, Live Telemetry & Connections, Backup/Restore, Argon2id auth + API tokens, and 4-language i18n UI.
 
+[0.6.0]: https://github.com/poryajp/C2Ray/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/poryajp/C2Ray/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/poryajp/C2Ray/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/poryajp/C2Ray/compare/v0.3.0...v0.4.0

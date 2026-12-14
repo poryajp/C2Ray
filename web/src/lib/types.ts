@@ -35,6 +35,7 @@ export interface CoreStatus {
   installed: boolean;
   running: boolean;
   version: string;
+  source?: "xtls" | "patterniha" | "custom" | string;
   pid: number;
   active_profile_id: number;
   active_remark: string;
@@ -713,6 +714,54 @@ export interface AetherScanEvent {
   error?: string;
 }
 
+export interface SNISpoofPortResult {
+  port: number;
+  open: boolean;
+  latency_ms?: number;
+}
+
+export interface SNISpoofIPCheckResult {
+  matched: boolean;
+  detected_ip?: string;
+}
+
+export interface SNISpoofTargetResult {
+  target: string;
+  ip: string;
+  status: "ok" | "fail" | "filtered" | "error" | string;
+  latency_ms?: number;
+  tcp_ms?: number;
+  tls_ms?: number;
+  port_results?: SNISpoofPortResult[];
+  ip_check?: SNISpoofIPCheckResult;
+  error?: string;
+}
+
+export interface SNISpoofScanRequest {
+  targets?: string[];
+  raw_targets?: string;
+  ports?: number[];
+  timeout_sec?: number;
+  retries?: number;
+  concurrency?: number;
+  enable_ip_check?: boolean;
+  manual_ip?: string;
+}
+
+export interface SNISpoofScanEvent {
+  running: boolean;
+  done: boolean;
+  cancelled: boolean;
+  stage: string;
+  user_public_ip?: string;
+  completed_targets: number;
+  total_targets: number;
+  spoof_likely_open: boolean;
+  latest?: SNISpoofTargetResult;
+  results?: SNISpoofTargetResult[];
+  error?: string;
+}
+
 export interface AetherRegisterRequest {
   kind: string;
   api_address?: string;
@@ -893,6 +942,7 @@ export interface ProfileSettings {
   xhttp_raw_json?: string;
   finalmask_json?: string;
   sockopt_json?: string;
+  dial_mode?: string;
   send_through?: string;
   target_strategy?: string;
   dialer_proxy_id?: number | null;

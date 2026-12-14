@@ -387,3 +387,42 @@ func TestParseAndRoundTripFirefoxVPN(t *testing.T) {
 		t.Fatalf("unexpected reparsed FirefoxVPN config: %+v", ff)
 	}
 }
+
+
+func TestParseAndRoundTripDialMode(t *testing.T) {
+	vlessDecoy := "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?type=tcp&security=reality&pbk=PUBKEY&fp=chrome&sni=www.google.com&dialMode=Decoy222.auto.chatgpt.com#VLESS+Decoy"
+	trojanOOB := "trojan://secret@tr.example.com:443?type=tcp&security=tls&sni=tr.example.com&dialMode=oob.0%2C0#Trojan+OOB"
+	vmessDecoy := "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"VMess Decoy","add":"vm.example.com","port":"443","id":"33333333-3333-3333-3333-333333333333","aid":"0","scy":"auto","net":"tcp","type":"none","tls":"tls","sni":"vm.example.com","dialMode":"Decoy222.auto.chatgpt.com"}`))
+
+	for _, raw := range []string{vlessDecoy, trojanOOB, vmessDecoy} {
+		p, err := ParseLine(raw)
+		if err != nil {
+			t.Fatalf("ParseLine(%s) failed: %v", raw, err)
+		}
+		if p.Settings.DialMode == "" {
+			t.Fatalf("expected DialMode to be parsed for %s", raw)
+		}
+		uri, err := Serialize(p)
+		if err != nil {
+			t.Fatalf("Serialize(%s) failed: %v", p.Remark, err)
+		}
+		reparsed, err := ParseLine(uri)
+		if err != nil {
+			t.Fatalf("re-parse(%s) failed: %v", uri, err)
+		}
+		if reparsed.Settings.DialMode != p.Settings.DialMode {
+			t.Fatalf("DialMode mismatch after round-trip: got %q want %q", reparsed.Settings.DialMode, p.Settings.DialMode)
+		}
+		if Fingerprint(p) != Fingerprint(reparsed) {
+			t.Fatalf("Fingerprint mismatch for %s", p.Remark)
+		}
+	}
+
+	// Different DialMode must produce different Fingerprint
+	p1, _ := ParseLine(vlessDecoy)
+	p2 := p1
+	p2.Settings.DialMode = "Decoy222.fullhello.17.chatgpt.com"
+	if Fingerprint(p1) == Fingerprint(p2) {
+		t.Fatal("expected different DialMode to produce different Fingerprint")
+	}
+}

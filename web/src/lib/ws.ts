@@ -14,6 +14,7 @@ import type {
   HysteriaStatus,
   LogEntry,
   PsiphonStatus,
+  SNISpoofScanEvent,
   TestProgressEvent,
   TrafficSample,
 } from "./types";
@@ -30,6 +31,7 @@ interface UseWebSocketOptions {
   onCoreStatus?: (status: CoreStatus) => void;
   onAetherStatus?: (status: AetherStatus) => void;
   onAetherScan?: (ev: AetherScanEvent) => void;
+  onSNISpoofScan?: (ev: SNISpoofScanEvent) => void;
   onPsiphonStatus?: (status: PsiphonStatus) => void;
   onHysteriaStatus?: (status: HysteriaStatus) => void;
   onDNSTunnelStatus?: (status: DNSTunnelStatus) => void;
@@ -50,6 +52,7 @@ export function useWebSocket({
   onCoreStatus,
   onAetherStatus,
   onAetherScan,
+  onSNISpoofScan,
   onPsiphonStatus,
   onHysteriaStatus,
   onDNSTunnelStatus,
@@ -68,6 +71,7 @@ export function useWebSocket({
     onCoreStatus,
     onAetherStatus,
     onAetherScan,
+    onSNISpoofScan,
     onPsiphonStatus,
     onHysteriaStatus,
     onDNSTunnelStatus,
@@ -86,6 +90,7 @@ export function useWebSocket({
     onCoreStatus,
     onAetherStatus,
     onAetherScan,
+    onSNISpoofScan,
     onPsiphonStatus,
     onHysteriaStatus,
     onDNSTunnelStatus,
@@ -129,6 +134,9 @@ export function useWebSocket({
               break;
             case "aether_scan":
               callbacksRef.current.onAetherScan?.(msg.data as AetherScanEvent);
+              break;
+            case "snispoof_scan":
+              callbacksRef.current.onSNISpoofScan?.(msg.data as SNISpoofScanEvent);
               break;
             case "psiphon_status":
               callbacksRef.current.onPsiphonStatus?.(msg.data as PsiphonStatus);

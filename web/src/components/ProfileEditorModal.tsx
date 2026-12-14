@@ -36,6 +36,7 @@ import { useI18n } from "../lib/i18n";
 import type {
   AetherProfileConfig,
   AetherScanEvent,
+  CoreStatus,
   DNSTunnelProfileConfig,
   DNSTunnelStatus,
   FirefoxVPNPingStreamEvent,
@@ -47,6 +48,7 @@ import type {
   ProfileSettings,
   PsiphonProfileConfig,
   PsiphonStatus,
+  SNISpoofScanEvent,
 } from "../lib/types";
 import { AetherExtraTabPanels, AetherGeneralSection } from "./AetherEditorTabs";
 import {
@@ -69,6 +71,14 @@ import {
   HysteriaGeneralSection,
 } from "./HysteriaEditorTabs";
 import { CoreIcon } from "./CoreIcons";
+import {
+  DIAL_MODE_PROTOCOLS,
+  DialModeEditor,
+  buildDecoy222,
+  isDecoy222DialMode,
+  parseDecoy222,
+  validateDialMode,
+} from "./DialModeEditor";
 import { FlagText } from "./FlagText";
 import { Modal } from "./Modal";
 import { ProtocolSelect } from "./ProtocolSelect";
@@ -80,6 +90,8 @@ interface ProfileEditorModalProps {
   editingProfile: Profile | null;
   allProfiles: Profile[];
   defaultSubscriptionID: number | null;
+  coreStatus?: CoreStatus | null;
+  hostOS?: string;
   aetherInstalled?: boolean;
   psiphonStatus?: PsiphonStatus | null;
   hysteriaInstalled?: boolean;
@@ -87,6 +99,7 @@ interface ProfileEditorModalProps {
   dnsPoolsVersion?: number;
   onOpenDNSScanner?: (opts?: { tab?: "pools" | "scanner"; targetProfileId?: number }) => void;
   aetherScanEvent?: AetherScanEvent | null;
+  sniSpoofScanEvent?: SNISpoofScanEvent | null;
   firefoxvpnStatus?: FirefoxVPNStatus | null;
   firefoxvpnPingEvent?: FirefoxVPNPingStreamEvent | null;
   firefoxvpnRelayEvent?: FirefoxVPNRelayStreamEvent | null;
@@ -536,6 +549,8 @@ export function ProfileEditorModal({
   editingProfile,
   allProfiles,
   defaultSubscriptionID,
+  coreStatus = null,
+  hostOS,
   aetherInstalled = false,
   psiphonStatus = null,
   hysteriaInstalled = false,
@@ -543,6 +558,7 @@ export function ProfileEditorModal({
   dnsPoolsVersion = 0,
   onOpenDNSScanner,
   aetherScanEvent = null,
+  sniSpoofScanEvent = null,
   firefoxvpnStatus = null,
   firefoxvpnPingEvent = null,
   firefoxvpnRelayEvent = null,
@@ -673,6 +689,7 @@ export function ProfileEditorModal({
   // FinalMask, Chain Proxy, Outbound Routing & Sockopt
   const [finalMaskJSON, setFinalMaskJSON] = useState("");
   const [sockoptJSON, setSockoptJSON] = useState("");
+  const [dialMode, setDialMode] = useState("");
   const [sendThrough, setSendThrough] = useState("");
   const [targetStrategy, setTargetStrategy] = useState("");
   const [dialerProxyID, setDialerProxyID] = useState<string>("");
@@ -796,6 +813,7 @@ export function ProfileEditorModal({
 
       setFinalMaskJSON("");
       setSockoptJSON("");
+      setDialMode("");
       setSendThrough("");
       setTargetStrategy("");
       setDialerProxyID("");
@@ -929,6 +947,7 @@ export function ProfileEditorModal({
     setSockoptJSON(
       prettyFormatJSON(s.sockopt_json || "") ?? (s.sockopt_json || ""),
     );
+    setDialMode(s.dial_mode || "");
     setSendThrough(s.send_through || "");
     setTargetStrategy(s.target_strategy || s.wg_domain_strategy || "");
     setDialerProxyID(
@@ -1147,9 +1166,13 @@ export function ProfileEditorModal({
           : t("editor.tabFinalMaskAdvanced"),
       badge: dialerProxyID
         ? "CHAIN"
-        : fmFamily !== "none" && finalMaskJSON.trim()
-          ? "MASK"
-          : undefined,
+        : DIAL_MODE_PROTOCOLS.has(protocol) && isDecoy222DialMode(dialMode)
+          ? "SPOOF"
+          : DIAL_MODE_PROTOCOLS.has(protocol) && dialMode.trim()
+            ? "DIAL"
+            : fmFamily !== "none" && finalMaskJSON.trim()
+              ? "MASK"
+              : undefined,
     });
 
     items.push({ id: "preview", label: t("editor.tabOutboundJson") });
@@ -1187,6 +1210,7 @@ export function ProfileEditorModal({
     mode,
     security,
     finalMaskJSON,
+    dialMode,
     dialerProxyID,
     t,
   ]);
@@ -1646,6 +1670,9 @@ export function ProfileEditorModal({
       finalmask_json:
         fmFamily !== "none" ? finalMaskJSON.trim() || undefined : undefined,
       sockopt_json: sockoptJSON.trim() || undefined,
+      dial_mode: DIAL_MODE_PROTOCOLS.has(protocol)
+        ? dialMode.trim() || undefined
+        : undefined,
       send_through: sendThrough.trim() || undefined,
       target_strategy: targetStrategy.trim() || undefined,
       dialer_proxy_id: dialerProxyID ? Number(dialerProxyID) : null,
@@ -1671,6 +1698,7 @@ export function ProfileEditorModal({
     authority,
     customJSON,
     defaultSubscriptionID,
+    dialMode,
     dialerProxyID,
     dnsTunnelCfg,
     downMbps,
@@ -2006,6 +2034,14 @@ export function ProfileEditorModal({
         selectTab("finalmask");
         pushToast(t("editor.toastBadSockopt"), "error");
         return;
+      }
+      if (DIAL_MODE_PROTOCOLS.has(protocol)) {
+        const dmCheck = validateDialMode(dialMode);
+        if (!dmCheck.valid) {
+          selectTab("finalmask");
+          pushToast(dmCheck.error || t("editor.toastBadDialMode"), "error");
+          return;
+        }
       }
     }
 
@@ -4034,6 +4070,51 @@ export function ProfileEditorModal({
                     className="c2ray-input c2ray-textarea-auto font-mono text-xs"
                   />
                 </div>
+              )}
+
+              {DIAL_MODE_PROTOCOLS.has(protocol) && (
+                <DialModeEditor
+                  value={dialMode}
+                  onChange={setDialMode}
+                  network={network}
+                  security={security}
+                  hasDialerProxy={Boolean(dialerProxyID)}
+                  finalMaskJSON={finalMaskJSON}
+                  sockoptJSON={sockoptJSON}
+                  coreStatus={coreStatus}
+                  hostOS={hostOS}
+                  address={address}
+                  scanEvent={sniSpoofScanEvent}
+                  onApplyScanResult={(ip, domain) => {
+                    setAddress(ip);
+                    const isRawIP =
+                      /^\d{1,3}(\.\d{1,3}){3}$/.test(domain) ||
+                      domain.includes(":");
+                    if (!isRawIP && domain.trim()) {
+                      const existing = parseDecoy222(dialMode);
+                      const next = buildDecoy222({
+                        strict: existing?.strict ?? false,
+                        method:
+                          existing && existing.method !== "hex"
+                            ? existing.method
+                            : "clienthello",
+                        drop: existing?.drop ?? "auto",
+                        ttl: existing?.ttl ?? 10,
+                        target: domain,
+                      });
+                      setDialMode(next);
+                      pushToast(
+                        t("editor.sniScanApplied", { ip, domain }),
+                        "success",
+                      );
+                    } else {
+                      pushToast(
+                        t("editor.sniScanAppliedIpOnly", { ip }),
+                        "success",
+                      );
+                    }
+                  }}
+                />
               )}
 
               <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">

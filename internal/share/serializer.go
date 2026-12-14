@@ -109,6 +109,9 @@ func Serialize(p model.Profile) (string, error) {
 		if p.Settings.FinalMaskJSON != "" {
 			doc["fm"] = p.Settings.FinalMaskJSON
 		}
+		if p.Settings.DialMode != "" {
+			doc["dialMode"] = p.Settings.DialMode
+		}
 		raw, err := json.Marshal(doc)
 		if err != nil {
 			return "", err
@@ -663,5 +666,8 @@ func addCommonQuery(q url.Values, s model.ProfileSettings) {
 	}
 	if s.FinalMaskJSON != "" {
 		q.Set("fm", s.FinalMaskJSON)
+	}
+	if s.DialMode != "" {
+		q.Set("dialMode", s.DialMode)
 	}
 }

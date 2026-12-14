@@ -42,6 +42,8 @@ import type {
   RouteTestResult,
   RoutingRule,
   RoutingSet,
+  SNISpoofScanEvent,
+  SNISpoofScanRequest,
   Subscription,
   TUNStatusResponse,
   TestJobStatus,
@@ -178,20 +180,25 @@ export const getCoreStatus = () =>
     geo: GeoStatus;
   }>("/api/v1/core/status");
 
-export const getCoreReleases = (useProxy = false) =>
-  request<{ releases: ReleaseInfo[] }>(
-    `/api/v1/core/releases?use_proxy=${useProxy ? "true" : "false"}`,
+export const getCoreReleases = (useProxy = false, source?: string) => {
+  const params = new URLSearchParams({
+    use_proxy: useProxy ? "true" : "false",
+  });
+  if (source) params.set("source", source);
+  return request<{ releases: ReleaseInfo[] }>(
+    `/api/v1/core/releases?${params.toString()}`,
   );
+};
 
 export const installCore = (payload: {
   version: string;
+  source?: string;
   use_proxy: boolean;
   mirror_url: string;
 }) =>
-  request<{ core: { installed: boolean; version: string; path: string } }>(
-    "/api/v1/core/install",
-    { method: "POST", body: JSON.stringify(payload) },
-  );
+  request<{
+    core: { installed: boolean; version: string; source?: string; path: string };
+  }>("/api/v1/core/install", { method: "POST", body: JSON.stringify(payload) });
 
 export const uploadCore = (file: File) => {
   const form = new FormData();
@@ -286,6 +293,17 @@ export const scanAetherEndpoint = (payload: {
 
 export const cancelAetherScan = () =>
   request<{ cancelled: boolean }>("/api/v1/aether/scan/cancel", {
+    method: "POST",
+  });
+
+export const scanSNISpoof = (payload: SNISpoofScanRequest) =>
+  request<{ result: SNISpoofScanEvent }>("/api/v1/snispoof/scan", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const cancelSNISpoofScan = () =>
+  request<{ cancelled: boolean }>("/api/v1/snispoof/scan/cancel", {
     method: "POST",
   });
 

@@ -589,7 +589,7 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			},
 		}
 		applyOutboundRootOpts(socksOut, p.Settings.SendThrough, p.Settings.TargetStrategy)
-		socksStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS, bypass)
+		socksStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, "", false, settings.TUN, targetOS, bypass)
 		if err != nil {
 			return nil, err
 		}
@@ -664,7 +664,7 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			targetStrategy = strings.TrimSpace(p.Settings.WGDomainStrategy)
 		}
 		applyOutboundRootOpts(wgOut, p.Settings.SendThrough, targetStrategy)
-		wgStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, false, settings.TUN, targetOS, bypass)
+		wgStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, "", false, settings.TUN, targetOS, bypass)
 		if err != nil {
 			return nil, err
 		}
@@ -827,7 +827,7 @@ func applyOutboundRootOpts(out map[string]any, sendThrough, targetStrategy strin
 	}
 }
 
-func buildMinimalStreamSettingsWithBypass(finalMaskJSON, sockoptJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
+func buildMinimalStreamSettingsWithBypass(finalMaskJSON, sockoptJSON, dialMode string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
 	stream := map[string]any{}
 	if strings.TrimSpace(finalMaskJSON) != "" {
 		var fm any
@@ -836,7 +836,7 @@ func buildMinimalStreamSettingsWithBypass(finalMaskJSON, sockoptJSON string, fra
 		}
 		stream["finalmask"] = fm
 	}
-	sockopt, err := buildSockoptWithBypass(sockoptJSON, fragmentEnabled, tunCfg, targetOS, bypass)
+	sockopt, err := buildSockoptWithBypass(sockoptJSON, dialMode, fragmentEnabled, tunCfg, targetOS, bypass)
 	if err != nil {
 		return nil, err
 	}
@@ -861,14 +861,21 @@ func shouldSkipMux(p model.Profile) bool {
 	return netName == "xhttp" || netName == "splithttp"
 }
 
-func buildSockoptWithBypass(rawJSON string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
+func buildSockoptWithBypass(rawJSON, dialMode string, fragmentEnabled bool, tunCfg model.TUNSettings, targetOS string, bypass outboundBypass) (map[string]any, error) {
 	sockopt := map[string]any{}
 	if strings.TrimSpace(rawJSON) != "" {
 		if err := json.Unmarshal([]byte(rawJSON), &sockopt); err != nil {
 			return nil, fmt.Errorf("invalid sockopt JSON: %w", err)
 		}
 	}
-	if fragmentEnabled {
+	dm := strings.TrimSpace(dialMode)
+	if dm != "" {
+		if err := ValidateDialMode(dm); err != nil {
+			return nil, err
+		}
+		sockopt["dialMode"] = dm
+	}
+	if fragmentEnabled && !IsDecoy222DialMode(dm) {
 		if _, exists := sockopt["dialerProxy"]; !exists {
 			sockopt["dialerProxy"] = "fragment"
 		}
@@ -929,7 +936,7 @@ func buildStreamSettingsWithBypass(p model.Profile, settings model.AppSettings, 
 
 	// For plain HTTP proxy without TLS, omit redundant tcp/none boilerplate unless sockopt/finalmask exist.
 	if proto == "http" && tlsMode == "none" {
-		return buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS, bypass)
+		return buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, "", settings.Fragment.Enabled, settings.TUN, targetOS, bypass)
 	}
 
 	stream := map[string]any{
@@ -1171,7 +1178,11 @@ func buildStreamSettingsWithBypass(p model.Profile, settings model.AppSettings, 
 		}
 	}
 
-	sockopt, err := buildSockoptWithBypass(p.Settings.SockoptJSON, settings.Fragment.Enabled, settings.TUN, targetOS, bypass)
+	dialMode := ""
+	if proto == "vless" || proto == "vmess" || proto == "trojan" {
+		dialMode = p.Settings.DialMode
+	}
+	sockopt, err := buildSockoptWithBypass(p.Settings.SockoptJSON, dialMode, settings.Fragment.Enabled, settings.TUN, targetOS, bypass)
 	if err != nil {
 		return nil, err
 	}
@@ -1481,6 +1492,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 			}
 			appendUniqueOutbounds(chain)
 			memberTags[m.ID] = tag
+			warnings = append(warnings, DialModeWarnings(m, settings, targetOS)...)
 		}
 		if len(outbounds) == 0 {
 			return nil, warnings, fmt.Errorf("balancer %q has no valid non-custom members", opts.Balancer.Name)
@@ -1524,6 +1536,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 			warnings = append(warnings, "Mux was skipped automatically because this protocol/transport (Vision, XHTTP, or Hysteria2) manages its own multiplexing")
 		}
 		appendUniqueOutbounds(chain)
+		warnings = append(warnings, DialModeWarnings(p, settings, targetOS)...)
 	}
 
 	// Emit any pinned outbounds referenced by ExtraInbounds
@@ -1535,6 +1548,7 @@ func GenerateMainConfigWithWarnings(p model.Profile, settings model.AppSettings,
 				continue
 			}
 			appendUniqueOutbounds(chain)
+			warnings = append(warnings, DialModeWarnings(targetProf, settings, targetOS)...)
 		}
 	}
 

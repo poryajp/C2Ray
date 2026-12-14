@@ -32,6 +32,7 @@ type StatusSnapshot struct {
 	Installed       bool          `json:"installed"`
 	Running         bool          `json:"running"`
 	Version         string        `json:"version"`
+	Source          string        `json:"source,omitempty"`
 	PID             int           `json:"pid"`
 	ActiveProfileID int64         `json:"active_profile_id"`
 	ActiveRemark    string        `json:"active_remark"`
@@ -331,6 +332,10 @@ func (m *Manager) Restart(ctx context.Context) error {
 // Status returns a snapshot of the Xray runtime state and live traffic.
 func (m *Manager) Status() StatusSnapshot {
 	ver, installed := updater.GetInstalledVersion(context.Background(), m.BinPath())
+	var src string
+	if installed {
+		src = updater.GetInstalledSource(m.binDir)
+	}
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -344,6 +349,7 @@ func (m *Manager) Status() StatusSnapshot {
 		Installed:       installed,
 		Running:         m.running,
 		Version:         ver,
+		Source:          src,
 		PID:             m.pid,
 		ActiveProfileID: m.activeID,
 		ActiveRemark:    m.activeRemark,

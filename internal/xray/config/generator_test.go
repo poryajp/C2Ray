@@ -1477,3 +1477,84 @@ func TestExtraInboundsMultiCompanionCoresAndConflictWarnings(t *testing.T) {
 		t.Fatalf("expected conflict warning for multiple distinct Aether profiles, got %v", warnings2)
 	}
 }
+
+
+func TestDialModeVLESSVMessTrojanAndFragmentBypass(t *testing.T) {
+	settings := model.DefaultSettings()
+	settings.Fragment.Enabled = true
+
+	protocols := []struct {
+		name     string
+		profile  model.Profile
+		dialMode string
+	}{
+		{
+			name: "vless-decoy222",
+			profile: model.Profile{
+				ID: 1, Remark: "VLESS Decoy", Protocol: "vless", Address: "1.2.3.4", Port: 443,
+				Settings: model.ProfileSettings{
+					UUID: "11111111-1111-1111-1111-111111111111", Network: "tcp", TLS: "reality",
+					PublicKey: "pub", DialMode: "Decoy222.auto.chatgpt.com",
+					SockoptJSON: `{"tcpKeepAliveInterval": 30}`,
+				},
+			},
+			dialMode: "Decoy222.auto.chatgpt.com",
+		},
+		{
+			name: "vmess-decoy222",
+			profile: model.Profile{
+				ID: 2, Remark: "VMess Decoy", Protocol: "vmess", Address: "2.3.4.5", Port: 443,
+				Settings: model.ProfileSettings{
+					UUID: "22222222-2222-2222-2222-222222222222", Network: "ws", TLS: "tls",
+					DialMode: "Decoy222.fullhello.17.chatgpt.com",
+				},
+			},
+			dialMode: "Decoy222.fullhello.17.chatgpt.com",
+		},
+		{
+			name: "trojan-oob",
+			profile: model.Profile{
+				ID: 3, Remark: "Trojan OOB", Protocol: "trojan", Address: "3.4.5.6", Port: 443,
+				Settings: model.ProfileSettings{
+					Password: "secret", Network: "tcp", TLS: "tls",
+					DialMode: "oob.0,0",
+				},
+			},
+			dialMode: "oob.0,0",
+		},
+	}
+
+	for _, tc := range protocols {
+		t.Run(tc.name, func(t *testing.T) {
+			chain, err := buildOutboundChainWithOS(tc.profile, settings, "proxy", nil, "linux")
+			if err != nil {
+				t.Fatalf("buildOutboundChainWithOS failed: %v", err)
+			}
+			stream := chain[0]["streamSettings"].(map[string]any)
+			sockopt := stream["sockopt"].(map[string]any)
+			if sockopt["dialMode"] != tc.dialMode {
+				t.Fatalf("sockopt[dialMode] = %v, want %q", sockopt["dialMode"], tc.dialMode)
+			}
+			if IsDecoy222DialMode(tc.dialMode) {
+				if _, hasDP := sockopt["dialerProxy"]; hasDP {
+					t.Fatalf("Decoy222 must bypass global fragment dialerProxy, got %v", sockopt["dialerProxy"])
+				}
+			} else {
+				if sockopt["dialerProxy"] != "fragment" {
+					t.Fatalf("non-Decoy222 dialMode should keep fragment dialerProxy, got %v", sockopt["dialerProxy"])
+				}
+			}
+		})
+	}
+
+	// Verify sockopt_json merge + invalid dialMode rejection
+	bad := model.Profile{
+		ID: 4, Remark: "Bad DialMode", Protocol: "vless", Address: "1.2.3.4", Port: 443,
+		Settings: model.ProfileSettings{
+			UUID: "11111111-1111-1111-1111-111111111111", DialMode: "Decoy222.0.chatgpt.com",
+		},
+	}
+	if _, err := BuildOutbound(bad, settings, "proxy"); err == nil {
+		t.Fatal("expected invalid dialMode to fail BuildOutbound")
+	}
+}

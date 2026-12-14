@@ -25,7 +25,46 @@ import (
 	"c2ray/internal/model"
 )
 
-const defaultGitHubAPIBase = "https://api.github.com"
+const (
+	defaultGitHubAPIBase = "https://api.github.com"
+
+	// SourceXTLS is the official XTLS/Xray-core GitHub repository.
+	SourceXTLS = "xtls"
+	// SourcePatterniha is the patterniha/Xray-core fork (adds dialMode / Decoy222 SNI-Spoofing).
+	SourcePatterniha = "patterniha"
+	// SourceCustom denotes a manually uploaded Xray binary.
+	SourceCustom = "custom"
+
+	sourceMarkerFile = ".xray-source"
+)
+
+// NormalizeCoreSource maps a core source identifier to its canonical ID and GitHub owner/repo.
+func NormalizeCoreSource(source string) (id, repo string) {
+	s := strings.ToLower(strings.TrimSpace(source))
+	if s == "patterniha" || s == "patterniha/xray-core" {
+		return SourcePatterniha, "patterniha/Xray-core"
+	}
+	return SourceXTLS, "XTLS/Xray-core"
+}
+
+// GetInstalledSource returns the recorded core source ("xtls", "patterniha", "custom", or "" if unknown).
+func GetInstalledSource(binDir string) string {
+	if strings.TrimSpace(binDir) == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(binDir, sourceMarkerFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func writeInstalledSource(binDir, source string) {
+	if strings.TrimSpace(binDir) == "" || strings.TrimSpace(source) == "" {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(binDir, sourceMarkerFile), []byte(strings.TrimSpace(source)+"\n"), 0o644)
+}
 
 // ReleaseInfo summarizes an XTLS/Xray-core GitHub release and its matching platform asset.
 type ReleaseInfo struct {
@@ -43,6 +82,7 @@ type ReleaseInfo struct {
 type InstalledCoreInfo struct {
 	Installed bool   `json:"installed"`
 	Version   string `json:"version"`
+	Source    string `json:"source,omitempty"`
 	Path      string `json:"path"`
 }
 
@@ -80,6 +120,7 @@ type ProgressFunc func(DownloadProgress)
 // InstallOptions controls how InstallCore fetches, verifies, and swaps Xray.
 type InstallOptions struct {
 	Version        string
+	Source         string
 	BinDir         string
 	TmpDir         string
 	APIBase        string
@@ -171,6 +212,11 @@ type githubRelease struct {
 
 // ListReleases fetches recent XTLS/Xray-core releases matching the current platform.
 func ListReleases(ctx context.Context, client *http.Client, apiBase string, limit int) ([]ReleaseInfo, error) {
+	return ListReleasesForSource(ctx, client, apiBase, SourceXTLS, limit)
+}
+
+// ListReleasesForSource fetches recent Xray-core releases for the given source ("xtls" or "patterniha").
+func ListReleasesForSource(ctx context.Context, client *http.Client, apiBase, source string, limit int) ([]ReleaseInfo, error) {
 	if client == nil {
 		client = HTTPClient(false, 0, 30*time.Second)
 	}
@@ -187,7 +233,8 @@ func ListReleases(ctx context.Context, client *http.Client, apiBase string, limi
 	}
 	dgstName := zipName + ".dgst"
 
-	endpoint := fmt.Sprintf("%s/repos/XTLS/Xray-core/releases?per_page=%d", strings.TrimRight(apiBase, "/"), limit)
+	_, repo := NormalizeCoreSource(source)
+	endpoint := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", strings.TrimRight(apiBase, "/"), repo, limit)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create releases request: %w", err)
@@ -287,16 +334,17 @@ func InstallCore(ctx context.Context, opts InstallOptions) (*InstalledCoreInfo, 
 		return fail("", err)
 	}
 
+	srcID, repo := NormalizeCoreSource(opts.Source)
 	emit(DownloadProgress{
 		Task:      "core",
 		Stage:     "resolving",
 		FileIndex: 1,
 		FileCount: 1,
 		Percent:   2,
-		Message:   "Fetching XTLS/Xray-core release metadata...",
+		Message:   fmt.Sprintf("Fetching %s release metadata...", repo),
 	})
 
-	releases, err := ListReleases(ctx, client, opts.APIBase, 20)
+	releases, err := ListReleasesForSource(ctx, client, opts.APIBase, srcID, 20)
 	if err != nil {
 		return fail("", err)
 	}
@@ -415,6 +463,8 @@ func InstallCore(ctx context.Context, opts InstallOptions) (*InstalledCoreInfo, 
 	if err != nil {
 		return fail(target.AssetName, err)
 	}
+	writeInstalledSource(opts.BinDir, srcID)
+	info.Source = srcID
 
 	emit(DownloadProgress{
 		Task:            "core",
@@ -426,7 +476,7 @@ func InstallCore(ctx context.Context, opts InstallOptions) (*InstalledCoreInfo, 
 		TotalBytes:      target.AssetSize,
 		Percent:         100,
 		FilePercent:     100,
-		Message:         fmt.Sprintf("Installed Xray-core v%s", info.Version),
+		Message:         fmt.Sprintf("Installed %s v%s", repo, info.Version),
 	})
 	return info, nil
 }
@@ -457,10 +507,22 @@ func InstallCoreFromReader(ctx context.Context, r io.Reader, filename, binDir, t
 	}
 
 	if strings.HasSuffix(strings.ToLower(filename), ".zip") || isZipFile(tmpUpload) {
-		return installFromZipPath(ctx, tmpUpload, binName, binDir, skipExecVerify)
+		info, err := installFromZipPath(ctx, tmpUpload, binName, binDir, skipExecVerify)
+		if err != nil {
+			return nil, err
+		}
+		writeInstalledSource(binDir, SourceCustom)
+		info.Source = SourceCustom
+		return info, nil
 	}
 
-	return swapBinaryAtomic(ctx, tmpUpload, filepath.Join(binDir, binName), skipExecVerify)
+	info, err := swapBinaryAtomic(ctx, tmpUpload, filepath.Join(binDir, binName), skipExecVerify)
+	if err != nil {
+		return nil, err
+	}
+	writeInstalledSource(binDir, SourceCustom)
+	info.Source = SourceCustom
+	return info, nil
 }
 
 func installFromZipPath(ctx context.Context, zipPath, binName, binDir string, skipExecVerify bool) (*InstalledCoreInfo, error) {

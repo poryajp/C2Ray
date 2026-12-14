@@ -63,6 +63,7 @@ import type {
   HysteriaStatus,
   Profile,
   PsiphonStatus,
+  SNISpoofScanEvent,
   Subscription,
   TestJobStatus,
   TestMode,
@@ -72,11 +73,13 @@ interface ServersPageProps {
   profiles: Profile[];
   subscriptions: Subscription[];
   coreStatus: CoreStatus | null;
+  hostOS?: string;
   aetherStatus: AetherStatus | null;
   psiphonStatus: PsiphonStatus | null;
   hysteriaStatus: HysteriaStatus | null;
   dnstunnelStatus: DNSTunnelStatus | null;
   aetherScanEvent: AetherScanEvent | null;
+  sniSpoofScanEvent?: SNISpoofScanEvent | null;
   firefoxvpnStatus: FirefoxVPNStatus | null;
   firefoxvpnPingEvent: FirefoxVPNPingStreamEvent | null;
   firefoxvpnRelayEvent: FirefoxVPNRelayStreamEvent | null;
@@ -98,11 +101,13 @@ export function ServersPage({
   profiles,
   subscriptions,
   coreStatus,
+  hostOS,
   aetherStatus,
   psiphonStatus,
   hysteriaStatus,
   dnstunnelStatus,
   aetherScanEvent,
+  sniSpoofScanEvent,
   firefoxvpnStatus,
   firefoxvpnPingEvent,
   firefoxvpnRelayEvent,
@@ -2093,6 +2098,8 @@ export function ServersPage({
         defaultSubscriptionID={
           group !== "all" && group !== "default" ? Number(group) : null
         }
+        coreStatus={coreStatus}
+        hostOS={hostOS}
         aetherInstalled={Boolean(aetherStatus?.installed)}
         psiphonStatus={psiphonStatus}
         hysteriaInstalled={Boolean(hysteriaStatus?.installed)}
@@ -2100,6 +2107,7 @@ export function ServersPage({
         dnsPoolsVersion={dnsPoolsVersion}
         onOpenDNSScanner={onOpenDNSScanner}
         aetherScanEvent={aetherScanEvent}
+        sniSpoofScanEvent={sniSpoofScanEvent}
         firefoxvpnStatus={firefoxvpnStatus}
         firefoxvpnPingEvent={firefoxvpnPingEvent}
         firefoxvpnRelayEvent={firefoxvpnRelayEvent}

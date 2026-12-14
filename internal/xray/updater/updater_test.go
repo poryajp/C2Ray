@@ -189,3 +189,77 @@ func TestInstallCoreAndUpdateGeoFiles(t *testing.T) {
 		t.Fatalf("expected geo progress events ending in done/100, got %+v", geoEvents)
 	}
 }
+
+
+func TestInstallCorePatternihaSource(t *testing.T) {
+	zipName, binName, err := CoreAssetName(runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		t.Skipf("skipping on unsupported test platform: %v", err)
+	}
+	if id, repo := NormalizeCoreSource("patterniha"); id != SourcePatterniha || repo != "patterniha/Xray-core" {
+		t.Fatalf("unexpected NormalizeCoreSource(patterniha): %s / %s", id, repo)
+	}
+	if id, repo := NormalizeCoreSource(""); id != SourceXTLS || repo != "XTLS/Xray-core" {
+		t.Fatalf("unexpected NormalizeCoreSource(\"\"): %s / %s", id, repo)
+	}
+
+	zipBytes, validSHA := makeFakeXrayZip(t, binName, []byte("fake-patterniha-xray"))
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/patterniha/Xray-core/releases":
+			resp := []map[string]any{
+				{
+					"tag_name":     "v26.12.15",
+					"name":         "Patterniha/Xray-core v26.12.15",
+					"prerelease":   false,
+					"published_at": "2026-12-14T08:06:21Z",
+					"assets": []map[string]any{
+						{
+							"name":                 zipName,
+							"browser_download_url": srv.URL + "/dl/" + zipName,
+							"size":                 len(zipBytes),
+						},
+						{
+							"name":                 zipName + ".dgst",
+							"browser_download_url": srv.URL + "/dl/" + zipName + ".dgst",
+							"size":                 128,
+						},
+					},
+				},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		case "/dl/" + zipName:
+			_, _ = w.Write(zipBytes)
+		case "/dl/" + zipName + ".dgst":
+			_, _ = fmt.Fprintf(w, "SHA2-256= %s\n", validSHA)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	tmpDir := filepath.Join(tmp, "tmp")
+
+	info, err := InstallCore(context.Background(), InstallOptions{
+		Version:        "v26.12.15",
+		Source:         SourcePatterniha,
+		BinDir:         binDir,
+		TmpDir:         tmpDir,
+		APIBase:        srv.URL,
+		Client:         srv.Client(),
+		SkipExecVerify: true,
+	})
+	if err != nil {
+		t.Fatalf("InstallCore patterniha failed: %v", err)
+	}
+	if info.Source != SourcePatterniha {
+		t.Fatalf("expected info.Source=%q, got %q", SourcePatterniha, info.Source)
+	}
+	if got := GetInstalledSource(binDir); got != SourcePatterniha {
+		t.Fatalf("GetInstalledSource = %q, want %q", got, SourcePatterniha)
+	}
+}

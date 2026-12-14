@@ -30,6 +30,7 @@ import type {
   NavSection,
   Profile,
   PsiphonStatus,
+  SNISpoofScanEvent,
   Subscription,
   TUNStatusResponse,
   TestJobStatus,
@@ -72,6 +73,7 @@ function ControlPlane() {
   const [aetherProgress, setAetherProgress] = useState<DownloadProgress | null>(null);
   const [aetherSpeedHistory, setAetherSpeedHistory] = useState<number[]>([]);
   const [aetherScanEvent, setAetherScanEvent] = useState<AetherScanEvent | null>(null);
+  const [sniSpoofScanEvent, setSniSpoofScanEvent] = useState<SNISpoofScanEvent | null>(null);
   const [psiphonStatus, setPsiphonStatus] = useState<PsiphonStatus | null>(null);
   const [psiphonProgress, setPsiphonProgress] = useState<DownloadProgress | null>(null);
   const [psiphonSpeedHistory, setPsiphonSpeedHistory] = useState<number[]>([]);
@@ -316,6 +318,9 @@ function ControlPlane() {
     }, []),
     onAetherScan: useCallback((ev: AetherScanEvent) => {
       setAetherScanEvent(ev);
+    }, []),
+    onSNISpoofScan: useCallback((ev: SNISpoofScanEvent) => {
+      setSniSpoofScanEvent(ev);
     }, []),
     onPsiphonStatus: useCallback((status: PsiphonStatus) => {
       setPsiphonStatus(status);
@@ -710,11 +715,13 @@ function ControlPlane() {
                       profiles={profiles}
                       subscriptions={subscriptions}
                       coreStatus={coreStatus}
+                      hostOS={bootstrap?.version.os ?? health?.version?.os}
                       aetherStatus={aetherStatus}
                       psiphonStatus={psiphonStatus}
                       hysteriaStatus={hysteriaStatus}
                       dnstunnelStatus={dnstunnelStatus}
                       aetherScanEvent={aetherScanEvent}
+                      sniSpoofScanEvent={sniSpoofScanEvent}
                       firefoxvpnStatus={firefoxvpnStatus}
                       firefoxvpnPingEvent={firefoxvpnPingEvent}
                       firefoxvpnRelayEvent={firefoxvpnRelayEvent}

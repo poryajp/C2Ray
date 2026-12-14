@@ -213,6 +213,7 @@ func Fingerprint(p model.Profile) string {
 		p.Settings.ExtraJSON,
 		p.Settings.XHTTPRawJSON,
 		p.Settings.FinalMaskJSON,
+		p.Settings.DialMode,
 		aetherSig,
 		hySig,
 		dnsSig,
@@ -307,6 +308,7 @@ func applyCommonQuery(q url.Values, network string, ps *model.ProfileSettings) {
 	if fm := decodeJSONParam(firstNonEmpty(q.Get("fm"), q.Get("finalmask"))); fm != "" {
 		ps.FinalMaskJSON = fm
 	}
+	ps.DialMode = firstNonEmpty(q.Get("dialMode"), q.Get("dial_mode"), ps.DialMode)
 	if parseBoolQuery(q.Get("uot")) {
 		ps.UOT = true
 		if uv, err := strconv.Atoi(strings.TrimSpace(firstNonEmpty(q.Get("uotVersion"), q.Get("UoTVersion")))); err == nil && (uv == 1 || uv == 2) {
@@ -426,6 +428,8 @@ type vmessJSON struct {
 	Extra         string `json:"extra"`
 	FM            string `json:"fm"`
 	FinalMask     string `json:"finalmask"`
+	DialMode      string `json:"dialMode"`
+	DialModeSnake string `json:"dial_mode"`
 	Seed          string `json:"seed"`
 }
 
@@ -510,6 +514,7 @@ func parseVMess(raw string) (model.Profile, error) {
 		MLDSA65Verify:        vj.PQV,
 		ExtraJSON:            decodeJSONParam(vj.Extra),
 		FinalMaskJSON:        decodeJSONParam(firstNonEmpty(vj.FM, vj.FinalMask)),
+		DialMode:             firstNonEmpty(vj.DialMode, vj.DialModeSnake),
 	}
 	if netName == "grpc" && vj.Path != "" {
 		ps.ServiceName = vj.Path

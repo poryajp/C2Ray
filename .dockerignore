@@ -1,0 +1,12 @@
+.git
+.github
+bin
+data
+data-*
+docs
+scripts
+web/node_modules
+web/dist
+*.exe
+*.db
+*.log

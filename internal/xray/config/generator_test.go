@@ -258,7 +258,7 @@ func TestGenerateModernXrayFeatures(t *testing.T) {
 	if _, hasMux := ob["mux"]; hasMux {
 		t.Fatalf("mux should be skipped for xhttp")
 	}
-	user := ob["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)
+	user := ob["settings"].(map[string]any)
 	if user["encryption"] != "mlkem768x25519plus.native.0rtt.TEST" {
 		t.Fatalf("unexpected vless encryption: %v", user["encryption"])
 	}
@@ -624,7 +624,7 @@ func TestGenerateProtocolSpecificSchemasAndConstraints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildOutbound vless vision failed: %v", err)
 	}
-	vUser := vOut["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)
+	vUser := vOut["settings"].(map[string]any)
 	if vUser["testpre"] != 3 {
 		t.Fatalf("expected testpre=3, got %+v", vUser)
 	}
@@ -654,7 +654,7 @@ func TestGenerateProtocolSpecificSchemasAndConstraints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildOutbound ss failed: %v", err)
 	}
-	ssSrv := ssOut["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	ssSrv := ssOut["settings"].(map[string]any)
 	if ssSrv["uot"] != true || ssSrv["UoTVersion"] != 2 {
 		t.Fatalf("unexpected ss UoT config: %+v", ssSrv)
 	}
@@ -977,7 +977,7 @@ func TestGenerateDNSTunnelBridgeAndChaining(t *testing.T) {
 			if _, hasTS := m["targetStrategy"]; hasTS {
 				t.Fatalf("dnstunnel outbound must NOT set targetStrategy")
 			}
-			srv := m["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+			srv := m["settings"].(map[string]any)
 			if srv["address"] != "127.0.0.1" || int(srv["port"].(float64)) != 1839 {
 				t.Fatalf("unexpected dnstunnel socks target: %+v", srv)
 			}
@@ -1017,7 +1017,7 @@ func TestPsiphonOutboundsAndChaining(t *testing.T) {
 	if _, hasTS := proxyOb["targetStrategy"]; hasTS {
 		t.Fatalf("psiphon outbound must not set targetStrategy so domains resolve remotely")
 	}
-	srv := proxyOb["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	srv := proxyOb["settings"].(map[string]any)
 	if int(srv["port"].(float64)) != 1821 {
 		t.Fatalf("expected port 1821, got %v", srv["port"])
 	}
@@ -1119,7 +1119,7 @@ func TestPsiphonOutboundsAndChaining(t *testing.T) {
 	}
 	var docAC map[string]any
 	_ = json.Unmarshal(rawAC, &docAC)
-	acSrv := docAC["outbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	acSrv := docAC["outbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)
 	if int(acSrv["port"].(float64)) != 1820 {
 		t.Fatalf("expected aether+psiphon chain port 1820, got %v", acSrv["port"])
 	}
@@ -1191,7 +1191,7 @@ func TestGenerateMainConfigFirefoxVPNAndChains(t *testing.T) {
 	if _, hasMux := proxyOut["mux"]; hasMux {
 		t.Fatalf("mux must be skipped on companion Firefox VPN outbound")
 	}
-	srv := proxyOut["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+	srv := proxyOut["settings"].(map[string]any)
 	if srv["address"] != "127.0.0.1" || int(srv["port"].(float64)) != 1849 {
 		t.Fatalf("expected 127.0.0.1:1849, got %+v", srv)
 	}
@@ -1226,7 +1226,7 @@ func TestGenerateMainConfigFirefoxVPNAndChains(t *testing.T) {
 			if _, hasTS := m["targetStrategy"]; hasTS {
 				t.Fatalf("dialer-901 must not set targetStrategy")
 			}
-			dsrv := m["settings"].(map[string]any)["servers"].([]any)[0].(map[string]any)
+			dsrv := m["settings"].(map[string]any)
 			if dsrv["address"] != "127.0.0.1" || int(dsrv["port"].(float64)) != 1849 {
 				t.Fatalf("expected dialer-901 -> 127.0.0.1:1849, got %+v", dsrv)
 			}
@@ -1449,8 +1449,8 @@ func TestExtraInboundsMultiCompanionCoresAndConflictWarnings(t *testing.T) {
 		ob := obRaw.(map[string]any)
 		tag, _ := ob["tag"].(string)
 		if _, wanted := wantPorts[tag]; wanted {
-			servers := ob["settings"].(map[string]any)["servers"].([]any)
-			gotPorts[tag] = int(servers[0].(map[string]any)["port"].(float64))
+			cfg := ob["settings"].(map[string]any)
+			gotPorts[tag] = int(cfg["port"].(float64))
 		}
 	}
 	for tag, wantPort := range wantPorts {
@@ -1556,5 +1556,75 @@ func TestDialModeVLESSVMessTrojanAndFragmentBypass(t *testing.T) {
 	}
 	if _, err := BuildOutbound(bad, settings, "proxy"); err == nil {
 		t.Fatal("expected invalid dialMode to fail BuildOutbound")
+	}
+}
+
+func TestFlatOutboundSettingsForXray2612(t *testing.T) {
+	settings := model.DefaultSettings()
+	cases := []struct {
+		name    string
+		profile model.Profile
+	}{
+		{
+			name: "vless",
+			profile: model.Profile{
+				Protocol: "vless", Address: "1.1.1.1", Port: 443,
+				Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+			},
+		},
+		{
+			name: "vmess",
+			profile: model.Profile{
+				Protocol: "vmess", Address: "1.1.1.1", Port: 443,
+				Settings: model.ProfileSettings{UUID: "11111111-1111-1111-1111-111111111111"},
+			},
+		},
+		{
+			name: "trojan",
+			profile: model.Profile{
+				Protocol: "trojan", Address: "1.1.1.1", Port: 443,
+				Settings: model.ProfileSettings{Password: "pw"},
+			},
+		},
+		{
+			name: "shadowsocks",
+			profile: model.Profile{
+				Protocol: "shadowsocks", Address: "1.1.1.1", Port: 443,
+				Settings: model.ProfileSettings{Method: "aes-256-gcm", Password: "pw"},
+			},
+		},
+		{
+			name: "socks",
+			profile: model.Profile{
+				Protocol: "socks", Address: "1.1.1.1", Port: 1080,
+				Settings: model.ProfileSettings{Username: "u", Password: "p"},
+			},
+		},
+		{
+			name: "http",
+			profile: model.Profile{
+				Protocol: "http", Address: "1.1.1.1", Port: 8080,
+				Settings: model.ProfileSettings{Username: "u", Password: "p"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ob, err := BuildOutbound(tc.profile, settings, "proxy")
+			if err != nil {
+				t.Fatalf("BuildOutbound(%s): %v", tc.name, err)
+			}
+			st := ob["settings"].(map[string]any)
+			if _, hasVnext := st["vnext"]; hasVnext {
+				t.Fatalf("%s outbound must not emit legacy settings.vnext", tc.name)
+			}
+			if _, hasServers := st["servers"]; hasServers {
+				t.Fatalf("%s outbound must not emit legacy settings.servers", tc.name)
+			}
+			if st["address"] != tc.profile.Address || st["port"] != tc.profile.Port {
+				t.Fatalf("%s outbound missing flat address/port: %+v", tc.name, st)
+			}
+		})
 	}
 }

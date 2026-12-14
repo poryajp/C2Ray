@@ -1157,8 +1157,8 @@ func TestConfigPreviewWithMultiCoreExtraInbounds(t *testing.T) {
 		ob := obRaw.(map[string]any)
 		tag, _ := ob["tag"].(string)
 		if tag == wantAetherTag || tag == wantFFTag {
-			servers := ob["settings"].(map[string]any)["servers"].([]any)
-			gotPorts[tag] = int(servers[0].(map[string]any)["port"].(float64))
+			cfg := ob["settings"].(map[string]any)
+			gotPorts[tag] = int(cfg["port"].(float64))
 		}
 	}
 	if gotPorts[wantAetherTag] != 1819 || gotPorts[wantFFTag] != 1849 {

@@ -176,16 +176,47 @@ func (m *Manager) ValidateConfig(ctx context.Context, configJSON []byte) error {
 	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+m.assetsDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 400 {
-			msg = msg[:400] + "..."
-		}
+		msg := formatXrayTestError(string(out))
 		if msg == "" {
 			msg = err.Error()
 		}
 		return fmt.Errorf("xray config test failed: %s", msg)
 	}
 	return nil
+}
+
+func formatXrayTestError(raw string) string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	var filtered []string
+	errorIdx := -1
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.Contains(trimmed, "(Xray, Penetrates Everything.)") ||
+			trimmed == "A unified platform for anti-censorship." ||
+			strings.Contains(trimmed, "infra/conf/serial: Reading config:") {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if errorIdx == -1 && (strings.Contains(lower, "failed to start:") || strings.Contains(lower, "[error]")) {
+			errorIdx = len(filtered)
+		}
+		filtered = append(filtered, trimmed)
+	}
+	if len(filtered) == 0 {
+		return strings.TrimSpace(raw)
+	}
+	if errorIdx >= 0 {
+		filtered = filtered[errorIdx:]
+	}
+	msg := strings.Join(filtered, " ")
+	const maxLen = 500
+	if len(msg) > maxLen {
+		msg = "..." + msg[len(msg)-maxLen:]
+	}
+	return msg
 }
 
 // Start validates configJSON, stops any previous Xray instance, and launches a fresh subprocess.

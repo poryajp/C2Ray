@@ -480,31 +480,25 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 		if enc == "" {
 			enc = "none"
 		}
-		user := map[string]any{
+		vlessSettings := map[string]any{
+			"address":    p.Address,
+			"port":       p.Port,
 			"id":         p.Settings.UUID,
 			"encryption": enc,
 		}
 		if p.Settings.Flow != "" {
-			user["flow"] = p.Settings.Flow
+			vlessSettings["flow"] = p.Settings.Flow
 			if p.Settings.TestPre > 0 {
-				user["testpre"] = p.Settings.TestPre
+				vlessSettings["testpre"] = p.Settings.TestPre
 			}
 			if len(p.Settings.TestSeed) >= 4 {
-				user["testseed"] = p.Settings.TestSeed[:4]
+				vlessSettings["testseed"] = p.Settings.TestSeed[:4]
 			}
 		}
 		out = map[string]any{
 			"tag":      tag,
 			"protocol": "vless",
-			"settings": map[string]any{
-				"vnext": []any{
-					map[string]any{
-						"address": p.Address,
-						"port":    p.Port,
-						"users":   []any{user},
-					},
-				},
-			},
+			"settings": vlessSettings,
 		}
 	case "vmess":
 		sec := p.Settings.Security
@@ -515,19 +509,10 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			"tag":      tag,
 			"protocol": "vmess",
 			"settings": map[string]any{
-				"vnext": []any{
-					map[string]any{
-						"address": p.Address,
-						"port":    p.Port,
-						"users": []any{
-							map[string]any{
-								"id":       p.Settings.UUID,
-								"alterId":  p.Settings.AlterID,
-								"security": sec,
-							},
-						},
-					},
-				},
+				"address":  p.Address,
+				"port":     p.Port,
+				"id":       p.Settings.UUID,
+				"security": sec,
 			},
 		}
 	case "trojan":
@@ -535,13 +520,9 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			"tag":      tag,
 			"protocol": "trojan",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address":  p.Address,
-						"port":     p.Port,
-						"password": p.Settings.Password,
-					},
-				},
+				"address":  p.Address,
+				"port":     p.Port,
+				"password": p.Settings.Password,
 			},
 		}
 	case "shadowsocks", "ss":
@@ -549,44 +530,36 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 		if method == "" {
 			method = "aes-256-gcm"
 		}
-		ssServer := map[string]any{
+		ssSettings := map[string]any{
 			"address":  p.Address,
 			"port":     p.Port,
 			"method":   method,
 			"password": p.Settings.Password,
 		}
 		if p.Settings.UOT {
-			ssServer["uot"] = true
+			ssSettings["uot"] = true
 			if p.Settings.UoTVersion == 1 || p.Settings.UoTVersion == 2 {
-				ssServer["UoTVersion"] = p.Settings.UoTVersion
+				ssSettings["UoTVersion"] = p.Settings.UoTVersion
 			}
 		}
 		out = map[string]any{
 			"tag":      tag,
 			"protocol": "shadowsocks",
-			"settings": map[string]any{
-				"servers": []any{ssServer},
-			},
+			"settings": ssSettings,
 		}
 	case "socks":
-		server := map[string]any{
+		socksSettings := map[string]any{
 			"address": p.Address,
 			"port":    p.Port,
 		}
 		if p.Settings.Username != "" {
-			server["users"] = []any{
-				map[string]any{
-					"user": p.Settings.Username,
-					"pass": p.Settings.Password,
-				},
-			}
+			socksSettings["user"] = p.Settings.Username
+			socksSettings["pass"] = p.Settings.Password
 		}
 		socksOut := map[string]any{
 			"tag":      tag,
 			"protocol": "socks",
-			"settings": map[string]any{
-				"servers": []any{server},
-			},
+			"settings": socksSettings,
 		}
 		applyOutboundRootOpts(socksOut, p.Settings.SendThrough, p.Settings.TargetStrategy)
 		socksStream, err := buildMinimalStreamSettingsWithBypass(p.Settings.FinalMaskJSON, p.Settings.SockoptJSON, "", false, settings.TUN, targetOS, bypass)
@@ -598,24 +571,18 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 		}
 		return socksOut, nil
 	case "http":
-		server := map[string]any{
+		httpSettings := map[string]any{
 			"address": p.Address,
 			"port":    p.Port,
 		}
 		if p.Settings.Username != "" {
-			server["users"] = []any{
-				map[string]any{
-					"user": p.Settings.Username,
-					"pass": p.Settings.Password,
-				},
-			}
+			httpSettings["user"] = p.Settings.Username
+			httpSettings["pass"] = p.Settings.Password
 		}
 		out = map[string]any{
 			"tag":      tag,
 			"protocol": "http",
-			"settings": map[string]any{
-				"servers": []any{server},
-			},
+			"settings": httpSettings,
 		}
 	case "wireguard", "wg":
 		addrList := p.Settings.WGAddress
@@ -682,12 +649,8 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 				"tag":      tag,
 				"protocol": "socks",
 				"settings": map[string]any{
-					"servers": []any{
-						map[string]any{
-							"address": "127.0.0.1",
-							"port":    hyPort,
-						},
-					},
+					"address": "127.0.0.1",
+					"port":    hyPort,
 				},
 			}
 			if !strings.HasPrefix(tag, "dialer-") {
@@ -716,12 +679,8 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			"tag":      tag,
 			"protocol": "socks",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address": "127.0.0.1",
-						"port":    aetherPort,
-					},
-				},
+				"address": "127.0.0.1",
+				"port":    aetherPort,
 			},
 		}
 		// Only resolve target domains locally in Xray when Aether is the primary outbound.
@@ -741,12 +700,8 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			"tag":      tag,
 			"protocol": "socks",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address": "127.0.0.1",
-						"port":    psiPort,
-					},
-				},
+				"address": "127.0.0.1",
+				"port":    psiPort,
 			},
 		}, nil
 	case "dnstunnel", "dns-tunnel":
@@ -760,12 +715,8 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			"tag":      tag,
 			"protocol": "socks",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address": "127.0.0.1",
-						"port":    dnsPort,
-					},
-				},
+				"address": "127.0.0.1",
+				"port":    dnsPort,
 			},
 		}, nil
 	case "firefoxvpn", "ffvpn", "armanvpn":
@@ -778,12 +729,8 @@ func buildOutboundWithBypass(p model.Profile, settings model.AppSettings, tag, t
 			"tag":      tag,
 			"protocol": "socks",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address": "127.0.0.1",
-						"port":    ffPort,
-					},
-				},
+				"address": "127.0.0.1",
+				"port":    ffPort,
 			},
 		}, nil
 	default:
@@ -2130,12 +2077,8 @@ func generateTestConfigWithOS(
 			"tag":      "tun-bypass",
 			"protocol": "socks",
 			"settings": map[string]any{
-				"servers": []any{
-					map[string]any{
-						"address": "127.0.0.1",
-						"port":    bypass.SOCKSPort,
-					},
-				},
+				"address": "127.0.0.1",
+				"port":    bypass.SOCKSPort,
 			},
 		})
 	}

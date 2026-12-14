@@ -74,6 +74,14 @@ func (s *Server) handleSettingsUpdate(w http.ResponseWriter, r *http.Request) {
 	default:
 		body.Core.HysteriaDefaultCore = "xray"
 	}
+	switch strings.ToLower(strings.TrimSpace(body.Core.LogLevel)) {
+	case "debug", "info", "warning", "error", "none":
+		body.Core.LogLevel = strings.ToLower(strings.TrimSpace(body.Core.LogLevel))
+	case "warn":
+		body.Core.LogLevel = "warning"
+	default:
+		body.Core.LogLevel = "warning"
+	}
 	if body.Core.HysteriaUpMbps < 0 {
 		body.Core.HysteriaUpMbps = 0
 	}

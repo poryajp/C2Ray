@@ -466,6 +466,8 @@ export const fa: TranslationDict = {
   "logs.empty": "هیچ گزارشی با فیلتر فعلی مطابقت ندارد.",
   "logs.toastCopied": "گزارش‌های قابل‌مشاهده کپی شدند",
   "logs.toastCleared": "گزارش‌ها پاک شدند",
+  "logs.coreLogLevel": "سطح لاگ هسته",
+  "logs.coreLogLevelUpdated": "سطح لاگ هسته روی {level} تنظیم شد",
 
   // Settings Page
   "settings.title": "تنظیمات، TUN و پشتیبان‌گیری",
@@ -888,6 +890,12 @@ export const fa: TranslationDict = {
   "core.uploadHysteria": "آپلود باینری",
   "settings.hysteriaBridgePort": "پورت پل Hysteria",
   "settings.hysteriaDefaultCore": "موتور پیش‌فرض لینک‌های Hysteria2",
+  "settings.coreLogLevel": "سطح لاگ هسته (Xray)",
+  "settings.logLevelDebug": "دیباگ (کامل‌ترین - Debug)",
+  "settings.logLevelInfo": "اطلاعات (Info)",
+  "settings.logLevelWarning": "هشدار (پیش‌فرض - Warning)",
+  "settings.logLevelError": "فقط خطا (Error)",
+  "settings.logLevelNone": "خاموش (None)",
   "servers.importHyCoreLabel": "موتور اجرای لینک‌های Hysteria2 واردشده",
   "servers.importHyCoreDefault": "پیش‌فرض (از تنظیمات)",
   "servers.switchHyCoreTip": "کلیک برای تغییر موتور بین Xray و Hysteria 2",

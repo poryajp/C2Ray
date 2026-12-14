@@ -6,15 +6,23 @@ import { useToast } from "../components/Toast";
 import * as api from "../lib/api";
 import { CORE_THEME, getLogSourceCoreId, type CoreId } from "../lib/coreTheme";
 import { useI18n } from "../lib/i18n";
-import type { LogEntry } from "../lib/types";
+import type { AppSettings, LogEntry } from "../lib/types";
 
 interface LogsPageProps {
   logs: LogEntry[];
+  settings?: AppSettings | null;
+  onSettingsSaved?: (settings: AppSettings) => void;
   onClearLocal: () => void;
   onReloadLogs?: () => Promise<void>;
 }
 
-export function LogsPage({ logs, onClearLocal, onReloadLogs }: LogsPageProps) {
+export function LogsPage({
+  logs,
+  settings,
+  onSettingsSaved,
+  onClearLocal,
+  onReloadLogs,
+}: LogsPageProps) {
   const { pushToast } = useToast();
   const { t } = useI18n();
   const [levelFilter, setLevelFilter] = useState("all");
@@ -22,6 +30,7 @@ export function LogsPage({ logs, onClearLocal, onReloadLogs }: LogsPageProps) {
   const [search, setSearch] = useState("");
   const [paused, setPaused] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [savingLogLevel, setSavingLogLevel] = useState(false);
   const [snapshot, setSnapshot] = useState<LogEntry[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -68,6 +77,32 @@ export function LogsPage({ logs, onClearLocal, onReloadLogs }: LogsPageProps) {
       pushToast(t("logs.toastCleared"), "info");
     } catch (err) {
       pushToast((err as Error).message, "error");
+    }
+  }
+
+  async function handleCoreLogLevelChange(nextLevel: string) {
+    if (!settings || savingLogLevel) return;
+    setSavingLogLevel(true);
+    try {
+      const res = await api.updateSettings({
+        ...settings,
+        core: {
+          ...settings.core,
+          log_level: nextLevel,
+        },
+      });
+      onSettingsSaved?.(res.settings);
+      pushToast(
+        t("logs.coreLogLevelUpdated", { level: res.settings.core.log_level || nextLevel }),
+        "success",
+      );
+      if (res.warning) {
+        pushToast(res.warning, "info");
+      }
+    } catch (err) {
+      pushToast((err as Error).message, "error");
+    } finally {
+      setSavingLogLevel(false);
     }
   }
 
@@ -128,6 +163,27 @@ export function LogsPage({ logs, onClearLocal, onReloadLogs }: LogsPageProps) {
             <option value="info">{t("logs.levelInfo")}</option>
             <option value="debug">{t("logs.levelDebug")}</option>
           </select>
+
+          {settings && (
+            <label className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-[var(--text-primary)]">
+              <span className="whitespace-nowrap text-[11px] text-[var(--brand-primary)]">
+                {t("logs.coreLogLevel")}
+              </span>
+              <select
+                aria-label={t("logs.coreLogLevel")}
+                disabled={savingLogLevel}
+                value={settings.core.log_level || "warning"}
+                onChange={(e) => void handleCoreLogLevelChange(e.target.value)}
+                className="bg-transparent py-0.5 text-xs font-semibold text-[var(--text-primary)] focus:outline-none disabled:opacity-60"
+              >
+                <option value="debug">{t("settings.logLevelDebug")}</option>
+                <option value="info">{t("settings.logLevelInfo")}</option>
+                <option value="warning">{t("settings.logLevelWarning")}</option>
+                <option value="error">{t("settings.logLevelError")}</option>
+                <option value="none">{t("settings.logLevelNone")}</option>
+              </select>
+            </label>
+          )}
 
           <button
             type="button"

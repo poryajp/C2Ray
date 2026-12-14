@@ -466,6 +466,8 @@ export const ru: TranslationDict = {
   "logs.empty": "Нет записей, соответствующих текущему фильтру.",
   "logs.toastCopied": "Видимые логи скопированы",
   "logs.toastCleared": "Журнал очищен",
+  "logs.coreLogLevel": "Уровень логов ядра",
+  "logs.coreLogLevelUpdated": "Уровень логов ядра изменён на {level}",
 
   // Settings Page
   "settings.title": "Настройки, TUN и Резервная копия",
@@ -888,6 +890,12 @@ export const ru: TranslationDict = {
   "core.uploadHysteria": "Загрузить бинарник",
   "settings.hysteriaBridgePort": "Порт моста Hysteria",
   "settings.hysteriaDefaultCore": "Движок Hysteria2 по умолчанию",
+  "settings.coreLogLevel": "Уровень логов ядра (Xray)",
+  "settings.logLevelDebug": "Debug (макс. подробно)",
+  "settings.logLevelInfo": "Info (информация)",
+  "settings.logLevelWarning": "Warning (по умолчанию)",
+  "settings.logLevelError": "Error (только ошибки)",
+  "settings.logLevelNone": "None (отключено)",
   "servers.importHyCoreLabel": "Движок для импортируемых ссылок Hysteria2",
   "servers.importHyCoreDefault": "По умолчанию (из Настроек)",
   "servers.switchHyCoreTip": "Нажмите для переключения между Xray и Hysteria 2",

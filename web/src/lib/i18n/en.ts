@@ -464,6 +464,8 @@ export const en = {
   "logs.empty": "No log entries match the current filter.",
   "logs.toastCopied": "Copied visible logs",
   "logs.toastCleared": "Logs cleared",
+  "logs.coreLogLevel": "Core Log Level",
+  "logs.coreLogLevelUpdated": "Core log level set to {level}",
 
   // Settings Page
   "settings.title": "Settings, TUN & Backup",
@@ -886,6 +888,12 @@ export const en = {
   "core.uploadHysteria": "Upload Binary",
   "settings.hysteriaBridgePort": "Hysteria Bridge Port",
   "settings.hysteriaDefaultCore": "Default Hysteria2 Engine",
+  "settings.coreLogLevel": "Core Log Level",
+  "settings.logLevelDebug": "Debug (most verbose)",
+  "settings.logLevelInfo": "Info",
+  "settings.logLevelWarning": "Warning (default)",
+  "settings.logLevelError": "Error",
+  "settings.logLevelNone": "None (disabled)",
   "servers.importHyCoreLabel": "Hysteria2 Engine for Imported Links",
   "servers.importHyCoreDefault": "Default (from Settings)",
   "servers.switchHyCoreTip": "Click to switch between Xray and Hysteria 2 core",

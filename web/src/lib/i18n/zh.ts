@@ -466,6 +466,8 @@ export const zh: TranslationDict = {
   "logs.empty": "没有符合当前筛选条件的日志。",
   "logs.toastCopied": "已复制当前可见日志",
   "logs.toastCleared": "日志已清空",
+  "logs.coreLogLevel": "核心日志级别",
+  "logs.coreLogLevelUpdated": "核心日志级别已设为 {level}",
 
   // Settings Page
   "settings.title": "设置、TUN 与备份",
@@ -888,6 +890,12 @@ export const zh: TranslationDict = {
   "core.uploadHysteria": "上传二进制文件",
   "settings.hysteriaBridgePort": "Hysteria 桥接端口",
   "settings.hysteriaDefaultCore": "Hysteria2 默认引擎",
+  "settings.coreLogLevel": "核心日志级别 (Xray)",
+  "settings.logLevelDebug": "Debug (最详细)",
+  "settings.logLevelInfo": "Info (信息)",
+  "settings.logLevelWarning": "Warning (默认)",
+  "settings.logLevelError": "Error (仅错误)",
+  "settings.logLevelNone": "None (关闭)",
   "servers.importHyCoreLabel": "导入 Hysteria2 链接的运行引擎",
   "servers.importHyCoreDefault": "默认（遵循设置）",
   "servers.switchHyCoreTip": "点击在 Xray 与 Hysteria 2 核心间切换",

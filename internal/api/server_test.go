@@ -1165,3 +1165,71 @@ func TestConfigPreviewWithMultiCoreExtraInbounds(t *testing.T) {
 		t.Fatalf("expected pinned Aether=1819 and FirefoxVPN=1849, got %v", gotPorts)
 	}
 }
+
+func TestSettingsCoreLogLevelNormalization(t *testing.T) {
+	handler := setupTestServer(t)
+
+	// Setup auth and get session cookie
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewBufferString(`{"password":"secret123"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || len(res.Result().Cookies()) == 0 {
+		t.Fatalf("auth setup failed: %d (%s)", res.Code, res.Body.String())
+	}
+	cookie := res.Result().Cookies()[0]
+
+	// Fetch current default settings
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+	req.AddCookie(cookie)
+	res = httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("get settings = %d (%s)", res.Code, res.Body.String())
+	}
+	var getResp struct {
+		Settings model.AppSettings `json:"settings"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &getResp); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"debug", "debug"},
+		{"INFO", "info"},
+		{"warning", "warning"},
+		{"warn", "warning"},
+		{"error", "error"},
+		{"none", "none"},
+		{"bogus", "warning"},
+		{"", "warning"},
+	}
+
+	for _, tc := range cases {
+		payload := getResp.Settings
+		payload.Core.LogLevel = tc.input
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req = httptest.NewRequest(http.MethodPut, "/api/v1/settings", bytes.NewReader(raw))
+		req.AddCookie(cookie)
+		res = httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("PUT /api/v1/settings (%q) = %d (%s)", tc.input, res.Code, res.Body.String())
+		}
+		var putResp struct {
+			Settings model.AppSettings `json:"settings"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &putResp); err != nil {
+			t.Fatal(err)
+		}
+		if putResp.Settings.Core.LogLevel != tc.want {
+			t.Fatalf("input %q: got log_level %q, want %q", tc.input, putResp.Settings.Core.LogLevel, tc.want)
+		}
+	}
+}

@@ -813,6 +813,8 @@ function ControlPlane() {
                   {section === "logs" && (
                     <LogsPage
                       logs={logs}
+                      settings={bootstrap?.settings ?? null}
+                      onSettingsSaved={updateAppSettings}
                       onClearLocal={() => setLogs([])}
                       onReloadLogs={async () => {
                         const res = await api.getLogs();

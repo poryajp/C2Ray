@@ -1354,6 +1354,28 @@ export function SettingsPage({
                     <option value="hysteria">{t("hy.engineHysteria")}</option>
                   </select>
                 </label>
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t("settings.coreLogLevel")}
+                  <select
+                    value={draft.core.log_level || "warning"}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        core: {
+                          ...draft.core,
+                          log_level: e.target.value,
+                        },
+                      })
+                    }
+                    className="c2ray-input mt-1"
+                  >
+                    <option value="debug">{t("settings.logLevelDebug")}</option>
+                    <option value="info">{t("settings.logLevelInfo")}</option>
+                    <option value="warning">{t("settings.logLevelWarning")}</option>
+                    <option value="error">{t("settings.logLevelError")}</option>
+                    <option value="none">{t("settings.logLevelNone")}</option>
+                  </select>
+                </label>
               </div>
 
               <label className="block text-xs font-medium text-[var(--text-secondary)]">

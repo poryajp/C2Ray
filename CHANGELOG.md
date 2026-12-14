@@ -5,6 +5,19 @@ All notable changes to **C2Ray** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-14
+
+### Added
+- **PattNG v2.4.6-P82 Zero-Copy SNI-Spoofing (`Decoy222`) & `dialMode` for VLESS, VMess, and Trojan:**
+  - Added `dial_mode` (`ProfileSettings.DialMode`) across Go models, TypeScript types, SQLite JSON persistence, share-link parsing/serialization (`dialMode` query param and VMess JSON field), and deduplication `Fingerprint`.
+  - Added `internal/xray/config/dialmode.go` (`ValidateDialMode`, `IsDecoy222DialMode`, `DialModeWarnings`) matching `patterniha/Xray-core` syntax (`Decoy222.[strict.][clienthello|fullhello|hellostart|hostname|hex.]<auto|auto-ipopt|1..255|ipopt|md5>.<domain|hex>` and `oob`/`ttl` dial modes), automatically bypassing global Fragment `dialerProxy` when `Decoy222` is active and emitting contextual warnings.
+  - Added `DialModeEditor.tsx` inside `ProfileEditorModal` with PattNG presets (`Decoy222.auto.chatgpt.com`, `oob.0`, `oob.0,0`, `ttl.10`), interactive `Decoy222` builder, live validation, and 4-language i18n (`en`, `fa`, `ru`, `zh`).
+- **`patterniha/Xray-core` Core Source Support:**
+  - Added selectable core source (`XTLS/Xray-core` vs `patterniha/Xray-core` for `Decoy222` SNI-Spoofing and `dialMode`) in `internal/xray/updater`, `process.Manager.Status()`, `/api/v1/core/releases`, `/api/v1/core/install`, and `CorePage.tsx`.
+- **Integrated SNI Spoof Check Scanner (`mirarr-app/network-checker`):**
+  - Ported SNI Spoof Check to `internal/snispoof/scanner.go` with default targets, TUN-bypass DNS resolution, port connectivity checks, TLS `/cdn-cgi/trace` IP verification, latency measurement, lowest-latency sorting, cancellation, and live WebSocket progress (`snispoof_scan`).
+  - Added `POST /api/v1/snispoof/scan` and `POST /api/v1/snispoof/scan/cancel` endpoints plus `SNISpoofScannerPanel.tsx` inside `DialModeEditor` with one-click auto-population of both server Address (resolved IP) and Decoy SNI Domain.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

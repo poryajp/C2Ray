@@ -35,7 +35,6 @@ import type {
   SNISpoofProxyScanDoneEvent,
   SNISpoofProxyScanRowEvent,
   SNISpoofProxyStatus,
-  SNISpoofScanEvent,
   Subscription,
   TUNStatusResponse,
   TestJobStatus,
@@ -79,7 +78,6 @@ function ControlPlane() {
   const [aetherProgress, setAetherProgress] = useState<DownloadProgress | null>(null);
   const [aetherSpeedHistory, setAetherSpeedHistory] = useState<number[]>([]);
   const [aetherScanEvent, setAetherScanEvent] = useState<AetherScanEvent | null>(null);
-  const [sniSpoofScanEvent, setSniSpoofScanEvent] = useState<SNISpoofScanEvent | null>(null);
   const [snispoofProxyStatus, setSnispoofProxyStatus] = useState<SNISpoofProxyStatus | null>(null);
   const [snispoofProxyLogEvent, setSnispoofProxyLogEvent] = useState<SNISpoofProxyLogEntry | null>(null);
   const [snispoofProxyProbeDone, setSnispoofProxyProbeDone] = useState<SNISpoofProxyProbeDoneEvent | null>(null);
@@ -331,9 +329,6 @@ function ControlPlane() {
     }, []),
     onAetherScan: useCallback((ev: AetherScanEvent) => {
       setAetherScanEvent(ev);
-    }, []),
-    onSNISpoofScan: useCallback((ev: SNISpoofScanEvent) => {
-      setSniSpoofScanEvent(ev);
     }, []),
     onSNISpoofProxyStatus: useCallback((st: SNISpoofProxyStatus) => {
       setSnispoofProxyStatus(st);
@@ -753,7 +748,6 @@ function ControlPlane() {
                       hysteriaStatus={hysteriaStatus}
                       dnstunnelStatus={dnstunnelStatus}
                       aetherScanEvent={aetherScanEvent}
-                      sniSpoofScanEvent={sniSpoofScanEvent}
                       firefoxvpnStatus={firefoxvpnStatus}
                       firefoxvpnPingEvent={firefoxvpnPingEvent}
                       firefoxvpnRelayEvent={firefoxvpnRelayEvent}

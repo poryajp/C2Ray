@@ -30,24 +30,13 @@ const (
 
 	// SourceXTLS is the official XTLS/Xray-core GitHub repository.
 	SourceXTLS = "xtls"
-	// SourcePatterniha is the patterniha/Xray-core fork (adds dialMode / Decoy222 SNI-Spoofing).
-	SourcePatterniha = "patterniha"
 	// SourceCustom denotes a manually uploaded Xray binary.
 	SourceCustom = "custom"
 
 	sourceMarkerFile = ".xray-source"
 )
 
-// NormalizeCoreSource maps a core source identifier to its canonical ID and GitHub owner/repo.
-func NormalizeCoreSource(source string) (id, repo string) {
-	s := strings.ToLower(strings.TrimSpace(source))
-	if s == "patterniha" || s == "patterniha/xray-core" {
-		return SourcePatterniha, "patterniha/Xray-core"
-	}
-	return SourceXTLS, "XTLS/Xray-core"
-}
-
-// GetInstalledSource returns the recorded core source ("xtls", "patterniha", "custom", or "" if unknown).
+// GetInstalledSource returns the recorded core source ("xtls", "custom", or "" if unknown).
 func GetInstalledSource(binDir string) string {
 	if strings.TrimSpace(binDir) == "" {
 		return ""
@@ -212,11 +201,6 @@ type githubRelease struct {
 
 // ListReleases fetches recent XTLS/Xray-core releases matching the current platform.
 func ListReleases(ctx context.Context, client *http.Client, apiBase string, limit int) ([]ReleaseInfo, error) {
-	return ListReleasesForSource(ctx, client, apiBase, SourceXTLS, limit)
-}
-
-// ListReleasesForSource fetches recent Xray-core releases for the given source ("xtls" or "patterniha").
-func ListReleasesForSource(ctx context.Context, client *http.Client, apiBase, source string, limit int) ([]ReleaseInfo, error) {
 	if client == nil {
 		client = HTTPClient(false, 0, 30*time.Second)
 	}
@@ -233,8 +217,7 @@ func ListReleasesForSource(ctx context.Context, client *http.Client, apiBase, so
 	}
 	dgstName := zipName + ".dgst"
 
-	_, repo := NormalizeCoreSource(source)
-	endpoint := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", strings.TrimRight(apiBase, "/"), repo, limit)
+	endpoint := fmt.Sprintf("%s/repos/XTLS/Xray-core/releases?per_page=%d", strings.TrimRight(apiBase, "/"), limit)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create releases request: %w", err)
@@ -334,17 +317,16 @@ func InstallCore(ctx context.Context, opts InstallOptions) (*InstalledCoreInfo, 
 		return fail("", err)
 	}
 
-	srcID, repo := NormalizeCoreSource(opts.Source)
 	emit(DownloadProgress{
 		Task:      "core",
 		Stage:     "resolving",
 		FileIndex: 1,
 		FileCount: 1,
 		Percent:   2,
-		Message:   fmt.Sprintf("Fetching %s release metadata...", repo),
+		Message:   "Fetching XTLS/Xray-core release metadata...",
 	})
 
-	releases, err := ListReleasesForSource(ctx, client, opts.APIBase, srcID, 20)
+	releases, err := ListReleases(ctx, client, opts.APIBase, 20)
 	if err != nil {
 		return fail("", err)
 	}
@@ -463,8 +445,8 @@ func InstallCore(ctx context.Context, opts InstallOptions) (*InstalledCoreInfo, 
 	if err != nil {
 		return fail(target.AssetName, err)
 	}
-	writeInstalledSource(opts.BinDir, srcID)
-	info.Source = srcID
+	writeInstalledSource(opts.BinDir, SourceXTLS)
+	info.Source = SourceXTLS
 
 	emit(DownloadProgress{
 		Task:            "core",
@@ -476,7 +458,7 @@ func InstallCore(ctx context.Context, opts InstallOptions) (*InstalledCoreInfo, 
 		TotalBytes:      target.AssetSize,
 		Percent:         100,
 		FilePercent:     100,
-		Message:         fmt.Sprintf("Installed %s v%s", repo, info.Version),
+		Message:         fmt.Sprintf("Installed XTLS/Xray-core v%s", info.Version),
 	})
 	return info, nil
 }

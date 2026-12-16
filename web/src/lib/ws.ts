@@ -19,7 +19,6 @@ import type {
   SNISpoofProxyScanDoneEvent,
   SNISpoofProxyScanRowEvent,
   SNISpoofProxyStatus,
-  SNISpoofScanEvent,
   TestProgressEvent,
   TrafficSample,
 } from "./types";
@@ -36,7 +35,6 @@ interface UseWebSocketOptions {
   onCoreStatus?: (status: CoreStatus) => void;
   onAetherStatus?: (status: AetherStatus) => void;
   onAetherScan?: (ev: AetherScanEvent) => void;
-  onSNISpoofScan?: (ev: SNISpoofScanEvent) => void;
   onSNISpoofProxyStatus?: (status: SNISpoofProxyStatus) => void;
   onSNISpoofProxyLog?: (entry: SNISpoofProxyLogEntry) => void;
   onSNISpoofProxyProbeDone?: (ev: SNISpoofProxyProbeDoneEvent) => void;
@@ -62,7 +60,6 @@ export function useWebSocket({
   onCoreStatus,
   onAetherStatus,
   onAetherScan,
-  onSNISpoofScan,
   onSNISpoofProxyStatus,
   onSNISpoofProxyLog,
   onSNISpoofProxyProbeDone,
@@ -86,7 +83,6 @@ export function useWebSocket({
     onCoreStatus,
     onAetherStatus,
     onAetherScan,
-    onSNISpoofScan,
     onSNISpoofProxyStatus,
     onSNISpoofProxyLog,
     onSNISpoofProxyProbeDone,
@@ -110,7 +106,6 @@ export function useWebSocket({
     onCoreStatus,
     onAetherStatus,
     onAetherScan,
-    onSNISpoofScan,
     onSNISpoofProxyStatus,
     onSNISpoofProxyLog,
     onSNISpoofProxyProbeDone,
@@ -159,9 +154,6 @@ export function useWebSocket({
               break;
             case "aether_scan":
               callbacksRef.current.onAetherScan?.(msg.data as AetherScanEvent);
-              break;
-            case "snispoof_scan":
-              callbacksRef.current.onSNISpoofScan?.(msg.data as SNISpoofScanEvent);
               break;
             case "snispoof_proxy_status":
               callbacksRef.current.onSNISpoofProxyStatus?.(msg.data as SNISpoofProxyStatus);

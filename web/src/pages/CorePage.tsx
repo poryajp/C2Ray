@@ -15,7 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { CoreIcon } from "../components/CoreIcons";
 import { FirefoxAccountManager } from "../components/FirefoxAccountManager";
 import { CountryFlag, FlagText } from "../components/FlagText";
@@ -271,10 +271,6 @@ export function CorePage({
 
   const [releases, setReleases] = useState<ReleaseInfo[]>([]);
   const [daily, setDaily] = useState<DailyTraffic[]>([]);
-  const [xraySource, setXraySource] = useState<"xtls" | "patterniha">(
-    coreStatus?.source === "patterniha" ? "patterniha" : "xtls",
-  );
-  const syncedXraySourceRef = useRef(false);
   const [selectedVer, setSelectedVer] = useState("latest");
   const [useProxy, setUseProxy] = useState(false);
   const [mirrorURL, setMirrorURL] = useState("");
@@ -546,13 +542,10 @@ export function CorePage({
     }
   }
 
-  async function fetchReleases(
-    proxyFlag = useProxy,
-    source: "xtls" | "patterniha" = xraySource,
-  ) {
+  async function fetchReleases(proxyFlag = useProxy) {
     setLoadingReleases(true);
     try {
-      const res = await api.getCoreReleases(proxyFlag, source);
+      const res = await api.getCoreReleases(proxyFlag);
       setReleases(res.releases || []);
       if (res.releases?.length) {
         setSelectedVer(res.releases[0].tag_name);
@@ -567,17 +560,7 @@ export function CorePage({
   }
 
   useEffect(() => {
-    if (syncedXraySourceRef.current || !coreStatus?.source) return;
-    syncedXraySourceRef.current = true;
-    if (coreStatus.source === "patterniha" && xraySource !== "patterniha") {
-      setXraySource("patterniha");
-      void fetchReleases(useProxy, "patterniha");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coreStatus?.source]);
-
-  useEffect(() => {
-    void fetchReleases(false, xraySource);
+    void fetchReleases(false);
     void fetchAetherReleases(false);
     void fetchPsiphonReleases(false);
     void fetchHysteriaReleases(false);
@@ -804,7 +787,6 @@ export function CorePage({
     try {
       const res = await api.installCore({
         version: selectedVer,
-        source: xraySource,
         use_proxy: useProxy,
         mirror_url: mirrorURL.trim(),
       });
@@ -1481,18 +1463,8 @@ export function CorePage({
                           {coreStatus?.running ? t("common.running") : t("common.stopped")}
                         </span>
                         {coreStatus?.installed && coreStatus?.source && (
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                              coreStatus.source === "patterniha"
-                                ? "bg-cyan-500/15 text-[var(--brand-primary)] ring-1 ring-cyan-500/30"
-                                : "bg-[var(--bg-muted)] text-[var(--text-secondary)]"
-                            }`}
-                          >
-                            {coreStatus.source === "patterniha"
-                              ? "patterniha"
-                              : coreStatus.source === "custom"
-                                ? "custom"
-                                : "XTLS"}
+                          <span className="rounded-full bg-[var(--bg-muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                            {coreStatus.source === "custom" ? "custom" : "XTLS"}
                           </span>
                         )}
                       </div>
@@ -1692,7 +1664,7 @@ export function CorePage({
                       <button
                         type="button"
                         disabled={loadingReleases}
-                        onClick={() => void fetchReleases(useProxy, xraySource)}
+                        onClick={() => void fetchReleases(useProxy)}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         <RefreshCw
@@ -1703,31 +1675,6 @@ export function CorePage({
                     </div>
 
                     <div className="space-y-3">
-                      <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                        {t("core.xraySource")}
-                        <select
-                          value={xraySource}
-                          onChange={(e) => {
-                            const next =
-                              e.target.value === "patterniha" ? "patterniha" : "xtls";
-                            setXraySource(next);
-                            void fetchReleases(useProxy, next);
-                          }}
-                          className="c2ray-input mt-1.5"
-                        >
-                          <option value="xtls">{t("core.xraySourceXTLS")}</option>
-                          <option value="patterniha">
-                            {t("core.xraySourcePatterniha")}
-                          </option>
-                        </select>
-                      </label>
-
-                      {xraySource === "patterniha" && (
-                        <p className="rounded-xl border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-[11px] text-[var(--text-secondary)]">
-                          {t("core.xraySourcePatternihaHint")}
-                        </p>
-                      )}
-
                       <label className="block text-xs font-medium text-[var(--text-secondary)]">
                         {t("core.releaseVersion")}
                         <select

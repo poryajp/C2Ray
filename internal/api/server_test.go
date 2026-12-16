@@ -1300,18 +1300,17 @@ func TestSNISpoofProxyAPIRoutes(t *testing.T) {
 		t.Fatalf("delete profile = %d (%s)", res.Code, res.Body.String())
 	}
 
-	// Quick-connect: create a VLESS profile with DialMode and apply SNI-spoof to it.
+	// Quick-connect: create a VLESS profile and apply SNI-spoof to it.
 	createRes := doReq(http.MethodPost, "/api/v1/profiles", map[string]any{
 		"remark":   "cf-vless",
 		"protocol": "vless",
 		"address":  "104.16.10.10",
 		"port":     443,
 		"settings": map[string]any{
-			"uuid":      "11111111-1111-1111-1111-111111111111",
-			"network":   "ws",
-			"security":  "tls",
-			"sni":       "example.com",
-			"dial_mode": "Decoy222.auto.www.speedtest.net",
+			"uuid":     "11111111-1111-1111-1111-111111111111",
+			"network":  "ws",
+			"security": "tls",
+			"sni":      "example.com",
 		},
 	})
 	if createRes.Code != http.StatusCreated {
@@ -1338,7 +1337,7 @@ func TestSNISpoofProxyAPIRoutes(t *testing.T) {
 	if err := json.Unmarshal(applyRes.Body.Bytes(), &applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied.Profile.Address != "127.0.0.1" || applied.Profile.Port != 41443 || applied.Profile.Settings.DialMode != "" {
-		t.Fatalf("unexpected applied profile: addr=%s port=%d dial_mode=%q", applied.Profile.Address, applied.Profile.Port, applied.Profile.Settings.DialMode)
+	if applied.Profile.Address != "127.0.0.1" || applied.Profile.Port != 41443 {
+		t.Fatalf("unexpected applied profile: addr=%s port=%d", applied.Profile.Address, applied.Profile.Port)
 	}
 }

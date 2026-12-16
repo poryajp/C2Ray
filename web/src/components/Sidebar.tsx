@@ -105,15 +105,18 @@ export function Sidebar({
   );
 
   const runningCores: Array<{
+    key: string;
     id: CoreId;
     label: string;
     detail: string;
     flag?: string;
     tone: "emerald" | "amber";
+    isSniSpoof?: boolean;
   }> = [];
 
   if (coreStatus?.running ?? coreRunning) {
     runningCores.push({
+      key: "xray",
       id: "xray",
       label: "Xray",
       detail: coreStatus?.version ? `v${coreStatus.version}` : t("common.running"),
@@ -122,6 +125,7 @@ export function Sidebar({
   }
   if (aetherStatus?.running) {
     runningCores.push({
+      key: "aether",
       id: "aether",
       label: "Aether",
       detail: (aetherStatus.protocol || "masque").toUpperCase(),
@@ -131,6 +135,7 @@ export function Sidebar({
   }
   if (psiphonStatus?.running) {
     runningCores.push({
+      key: "psiphon",
       id: "psiphon",
       label: "Psiphon",
       detail: (psiphonStatus.mode || "bridge").toUpperCase(),
@@ -140,6 +145,7 @@ export function Sidebar({
   }
   if (hysteriaStatus?.running) {
     runningCores.push({
+      key: "hysteria",
       id: "hysteria",
       label: "Hysteria 2",
       detail:
@@ -163,6 +169,7 @@ export function Sidebar({
                 ? "Soar"
                 : "DNS";
     runningCores.push({
+      key: "dnstunnel",
       id: "dnstunnel",
       label: dnsLabel,
       detail: `${dnstunnelStatus.readiness_pct ?? 0}%`,
@@ -171,6 +178,7 @@ export function Sidebar({
   }
   if (firefoxvpnStatus?.running) {
     runningCores.push({
+      key: "firefoxvpn",
       id: "firefoxvpn",
       label: "Firefox VPN",
       detail: firefoxvpnStatus.daemon_only
@@ -189,10 +197,12 @@ export function Sidebar({
   }
   if (snispoofProxyStatus?.running) {
     runningCores.push({
+      key: "snispoof",
       id: "aether",
       label: "SNI-spoof",
       detail: snispoofProxyStatus.active_spec || snispoofProxyStatus.drop_mode || t("common.running"),
       tone: "emerald",
+      isSniSpoof: true,
     });
   }
 
@@ -323,7 +333,7 @@ export function Sidebar({
                 <div className="space-y-1">
                   {runningCores.map((core) => (
                     <div
-                      key={core.id}
+                      key={core.key}
                       className="flex items-center justify-between gap-2"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -337,10 +347,14 @@ export function Sidebar({
                             }`}
                           />
                         </span>
-                        <CoreIcon
-                          name={core.id}
-                          className={`h-3.5 w-3.5 shrink-0 ${CORE_THEME[core.id].iconColor}`}
-                        />
+                        {core.isSniSpoof ? (
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                        ) : (
+                          <CoreIcon
+                            name={core.id}
+                            className={`h-3.5 w-3.5 shrink-0 ${CORE_THEME[core.id].iconColor}`}
+                          />
+                        )}
                         <span className="truncate font-medium text-[var(--text-primary)]">
                           {core.label}
                         </span>

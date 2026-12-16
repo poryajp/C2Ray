@@ -19,6 +19,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../components/Toast";
 import * as api from "../lib/api";
+import { useI18n, type TranslationKey } from "../lib/i18n";
 import type {
   DownloadProgress,
   Profile,
@@ -49,49 +50,49 @@ interface SNISpoofPageProps {
 type SubTab = "dash" | "config" | "probe" | "scan" | "logs";
 
 const STRATEGY_GROUPS: Array<{
-  cat: string;
-  note: string;
-  items: Array<[string, string]>;
+  catKey: TranslationKey;
+  noteKey: TranslationKey;
+  items: Array<[string, TranslationKey]>;
 }> = [
   {
-    cat: "هوشمند (Smart Rotation / Auto)",
-    note: "سرویس بین متدهای تاییدشده جابه‌جا می‌شود",
+    catKey: "snispoofProxy.stratCatSmart",
+    noteKey: "snispoofProxy.stratNoteSmart",
     items: [
-      ["rotate", "چرخش ۷ متد مستقل از TTL (پیشنهادی)"],
-      ["rotate-ttl", "چرخش ۹ متد با TTL 9/10"],
-      ["auto", "کالیبراسیون خودکار"],
-      ["auto-ipopt", "خودکار: فقط IP Options"],
-      ["auto-ttl", "خودکار: فقط TTL"],
-      ["auto-hybrid", "خودکار: ترکیبی (+frag)"],
+      ["rotate", "snispoofProxy.stratRotate"],
+      ["rotate-ttl", "snispoofProxy.stratRotateTtl"],
+      ["auto", "snispoofProxy.stratAuto"],
+      ["auto-ipopt", "snispoofProxy.stratAutoIpopt"],
+      ["auto-ttl", "snispoofProxy.stratAutoTtl"],
+      ["auto-hybrid", "snispoofProxy.stratAutoHybrid"],
     ],
   },
   {
-    cat: "MD5 / Checksum",
-    note: "مستقل از تعداد هاپ و TTL",
+    catKey: "snispoofProxy.stratCatMd5",
+    noteKey: "snispoofProxy.stratNoteMd5",
     items: [
-      ["md5sig+d222@0ms", "md5sig بدون مکث (سریع‌ترین)"],
-      ["md5sig+d222@10ms", "md5sig با ۱۰ms مکث"],
-      ["badsum+d222+rto", "badsum + بازآرسال کرنل"],
+      ["md5sig+d222@0ms", "snispoofProxy.stratMd5Fast"],
+      ["md5sig+d222@10ms", "snispoofProxy.stratMd510ms"],
+      ["badsum+d222+rto", "snispoofProxy.stratBadsum"],
     ],
   },
   {
-    cat: "IPv4 Options",
-    note: "گزینه‌های هدر IPv4",
+    catKey: "snispoofProxy.stratCatIpopt",
+    noteKey: "snispoofProxy.stratNoteIpopt",
     items: [
-      ["ipopt-ra+d222@10ms", "Router Alert (۱۰ms)"],
-      ["ipopt-rr+d222@10ms", "Record Route (۱۰ms)"],
-      ["ipopt-ts+d222@10ms", "Timestamp (۱۰ms)"],
-      ["ipopt-sec+d222@140ms", "Security (۱۴۰ms)"],
-      ["ipopt-ts36+d222@140ms", "Timestamp-36 (۱۴۰ms)"],
-      ["ipopt-rr39+d222@140ms", "Record Route-39 (۱۴۰ms)"],
+      ["ipopt-ra+d222@10ms", "snispoofProxy.stratIpoptRa"],
+      ["ipopt-rr+d222@10ms", "snispoofProxy.stratIpoptRr"],
+      ["ipopt-ts+d222@10ms", "snispoofProxy.stratIpoptTs"],
+      ["ipopt-sec+d222@140ms", "snispoofProxy.stratIpoptSec"],
+      ["ipopt-ts36+d222@140ms", "snispoofProxy.stratIpoptTs36"],
+      ["ipopt-rr39+d222@140ms", "snispoofProxy.stratIpoptRr39"],
     ],
   },
   {
-    cat: "TTL",
-    note: "بسته جعلی با عمر کوتاه؛ وابسته به مسیر ISP",
+    catKey: "snispoofProxy.stratCatTtl",
+    noteKey: "snispoofProxy.stratNoteTtl",
     items: [
-      ["ttl:9+d222@0ms", "TTL 9 (@0ms)"],
-      ["ttl:10+d222@10ms", "TTL 10 (@10ms)"],
+      ["ttl:9+d222@0ms", "snispoofProxy.stratTtl9"],
+      ["ttl:10+d222@10ms", "snispoofProxy.stratTtl10"],
     ],
   },
 ];
@@ -142,6 +143,7 @@ export function SNISpoofPage({
   onReloadWorkspace,
 }: SNISpoofPageProps) {
   const { pushToast } = useToast();
+  const { t } = useI18n();
   const [subTab, setSubTab] = useState<SubTab>("dash");
   const [meta, setMeta] = useState<SNISpoofProxyMeta | null>(null);
   const [cfg, setCfg] = useState<SNISpoofProxyConfig | null>(null);
@@ -184,7 +186,7 @@ export function SNISpoofPage({
   const [prRepeat, setPrRepeat] = useState(1);
   const [prPayload, setPrPayload] = useState("clienthello");
   const [probeRows, setProbeRows] = useState<SNISpoofProxyProbeResult[]>([]);
-  const [probeMsg, setProbeMsg] = useState("آماده برای اجرا.");
+  const [probeMsg, setProbeMsg] = useState("");
 
   // Scan-SNI state
   const [scResolveEach, setScResolveEach] = useState(true);
@@ -198,7 +200,7 @@ export function SNISpoofPage({
   const [scCandidates, setScCandidates] = useState("");
   const [scanRows, setScanRows] = useState<SNISpoofProxyScanRowEvent[]>([]);
   const [scanPassed, setScanPassed] = useState<string[]>([]);
-  const [scanMsg, setScanMsg] = useState("آماده برای اسکن.");
+  const [scanMsg, setScanMsg] = useState("");
 
   // Logs state
   const [logs, setLogs] = useState<SNISpoofProxyLogEntry[]>([]);
@@ -288,23 +290,33 @@ export function SNISpoofPage({
   useEffect(() => {
     if (!probeDoneEvent) return;
     if (probeDoneEvent.error) {
-      setProbeMsg(`خطا: ${probeDoneEvent.error}`);
+      setProbeMsg(t("snispoofProxy.probeErr", { error: probeDoneEvent.error }));
       pushToast(probeDoneEvent.error, "error");
       return;
     }
     const rows = probeDoneEvent.results || [];
     const winners = probeDoneEvent.winners || [];
     setProbeRows(rows);
-    setProbeMsg(`پایان تست: ${rows.length} مورد بررسی شد — ${winners.length} متد موفق.`);
-  }, [probeDoneEvent, pushToast]);
+    setProbeMsg(
+      t("snispoofProxy.probeDone", {
+        total: rows.length,
+        winners: winners.length,
+      }),
+    );
+  }, [probeDoneEvent, pushToast, t]);
 
   useEffect(() => {
     if (!scanRowEvent) return;
     setScanRows((prev) => [...prev, scanRowEvent]);
     setScanMsg(
-      `پیشرفت اسکن: ${scanRowEvent.index} از ${scanRowEvent.total} (${scanRowEvent.result.SNI} → ${scanRowEvent.result.TargetIP || "-"})`,
+      t("snispoofProxy.scanProgress", {
+        index: scanRowEvent.index,
+        total: scanRowEvent.total,
+        sni: scanRowEvent.result.SNI,
+        ip: scanRowEvent.result.TargetIP || "-",
+      }),
     );
-  }, [scanRowEvent]);
+  }, [scanRowEvent, t]);
 
   useEffect(() => {
     if (!scanDoneEvent) return;
@@ -312,17 +324,17 @@ export function SNISpoofPage({
     setScanPassed(passed);
     setScanMsg(
       scanDoneEvent.error
-        ? `خطا: ${scanDoneEvent.error}`
-        : `اسکن پایان یافت — ${passed.length} دامنه STAGE2_PASS.`,
+        ? t("snispoofProxy.scanErr", { error: scanDoneEvent.error })
+        : t("snispoofProxy.scanDone", { count: passed.length }),
     );
-  }, [scanDoneEvent]);
+  }, [scanDoneEvent, t]);
 
   async function handleStart() {
     setBusyAction("start");
     try {
       const st = await api.startSNISpoofProxy();
       onStatusChange(st);
-      pushToast("سرویس SNI-spoof روشن شد.", "success");
+      pushToast(t("snispoofProxy.toastStarted"), "success");
     } catch (err) {
       pushToast((err as Error).message, "error");
     } finally {
@@ -335,7 +347,7 @@ export function SNISpoofPage({
     try {
       const st = await api.stopSNISpoofProxy();
       onStatusChange(st);
-      pushToast("سرویس SNI-spoof متوقف شد.", "info");
+      pushToast(t("snispoofProxy.toastStopped"), "info");
     } catch (err) {
       pushToast((err as Error).message, "error");
     } finally {
@@ -348,7 +360,7 @@ export function SNISpoofPage({
     try {
       const st = await api.restartSNISpoofProxy();
       onStatusChange(st);
-      pushToast("سرویس SNI-spoof ری‌استارت شد.", "success");
+      pushToast(t("snispoofProxy.toastRestarted"), "success");
     } catch (err) {
       pushToast((err as Error).message, "error");
     } finally {
@@ -363,8 +375,8 @@ export function SNISpoofPage({
       onStatusChange(res.status);
       pushToast(
         res.capabilities.os === "windows"
-          ? "درایور WinDivert 2.2.2 با موفقیت نصب شد."
-          : "پیش‌نیازهای NFQUEUE با موفقیت بررسی و تایید شد.",
+          ? t("snispoofProxy.toastWinDivertInstalled")
+          : t("snispoofProxy.toastNfqueueVerified"),
         "success",
       );
     } catch (err) {
@@ -380,18 +392,18 @@ export function SNISpoofPage({
       const res = await api.elevateTUN();
       if (res.already_elevated) {
         onStatusChange(await api.getSNISpoofProxyStatus());
-        pushToast("دسترسی Administrator از قبل فعال است.", "success");
+        pushToast(t("snispoofProxy.toastAlreadyAdmin"), "success");
         return;
       }
       if (res.restarting) {
-        pushToast("در حال راه‌اندازی مجدد C2Ray با دسترسی Administrator...", "info");
+        pushToast(t("snispoofProxy.toastElevating"), "info");
         for (let i = 0; i < 20; i++) {
           await new Promise((r) => setTimeout(r, 800));
           try {
             const fresh = await api.getSNISpoofProxyStatus();
             if (fresh.capabilities.admin_privileges) {
               onStatusChange(fresh);
-              pushToast("C2Ray با دسترسی Administrator آماده است.", "success");
+              pushToast(t("snispoofProxy.toastAdminReady"), "success");
               return;
             }
           } catch {
@@ -422,7 +434,10 @@ export function SNISpoofPage({
       const res = await api.updateSNISpoofProxyConfig(next, restart);
       applyConfigToForm(res.config);
       onStatusChange(res.status);
-      pushToast(restart ? "تنظیمات ذخیره و اعمال شد." : "تنظیمات ذخیره شد.", "success");
+      pushToast(
+        restart ? t("snispoofProxy.toastConfigApplied") : t("snispoofProxy.toastConfigSaved"),
+        "success",
+      );
     } catch (err) {
       pushToast((err as Error).message, "error");
     }
@@ -440,7 +455,10 @@ export function SNISpoofPage({
       });
       onStatusChange(res.status);
       await onReloadWorkspace();
-      pushToast(`پروفایل «${res.profile.remark}» به SNI-spoof متصل شد.`, "success");
+      pushToast(
+        t("snispoofProxy.toastQuickConnected", { name: res.profile.remark }),
+        "success",
+      );
     } catch (err) {
       pushToast((err as Error).message, "error");
     } finally {
@@ -506,7 +524,11 @@ export function SNISpoofPage({
                         : "bg-rose-400"
                   }`}
                 />
-                {status?.starting ? "در حال راه‌اندازی..." : status?.running ? "فعال" : "متوقف"}
+                {status?.starting
+                  ? t("snispoofProxy.statusStarting")
+                  : status?.running
+                    ? t("snispoofProxy.statusRunning")
+                    : t("snispoofProxy.statusStopped")}
               </span>
               {caps?.backend && (
                 <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)]">
@@ -515,7 +537,7 @@ export function SNISpoofPage({
               )}
             </div>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              پروکسی شفاف TCP + تزریق Decoy222 و آزمایشگاه Probe / Stage-2 SNI برای Cloudflare CDN
+              {t("snispoofProxy.subtitle")}
             </p>
           </div>
         </div>
@@ -528,7 +550,7 @@ export function SNISpoofPage({
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {busyAction === "start" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-            شروع
+            {t("snispoofProxy.btnStart")}
           </button>
           <button
             type="button"
@@ -537,7 +559,7 @@ export function SNISpoofPage({
             className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {busyAction === "stop" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Square className="h-3.5 w-3.5" />}
-            توقف
+            {t("snispoofProxy.btnStop")}
           </button>
           <button
             type="button"
@@ -546,7 +568,7 @@ export function SNISpoofPage({
             className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-strong)] disabled:opacity-45"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busyAction === "restart" ? "animate-spin" : ""}`} />
-            ری‌استارت
+            {t("snispoofProxy.btnRestart")}
           </button>
         </div>
       </div>
@@ -559,7 +581,7 @@ export function SNISpoofPage({
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
               <div className="space-y-1">
                 <p className="font-semibold text-amber-200">
-                  پیش‌نیازهای سیستم‌عامل برای SNI-spoof کامل نیست
+                  {t("snispoofProxy.preflightIncomplete")}
                 </p>
                 <p className="text-[var(--text-secondary)]">{caps.reason}</p>
                 {caps.hints && caps.hints.length > 0 && (
@@ -583,7 +605,7 @@ export function SNISpoofPage({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3 py-1.5 font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-50"
                 >
                   {installingDriver ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                  دریافت و نصب WinDivert 2.2.2
+                  {t("snispoofProxy.btnInstallWinDivert")}
                 </button>
               )}
               {caps.os === "linux" && (
@@ -594,7 +616,7 @@ export function SNISpoofPage({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
                 >
                   {installingDriver ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                  بررسی مجدد / بارگذاری ماژول کرنل
+                  {t("snispoofProxy.btnRecheckLinux")}
                 </button>
               )}
               {caps.can_elevate && (
@@ -605,7 +627,7 @@ export function SNISpoofPage({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 font-semibold text-white transition hover:bg-amber-500 disabled:opacity-50"
                 >
                   {elevating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                  اجرا به عنوان Administrator
+                  {t("snispoofProxy.btnElevateAdmin")}
                 </button>
               )}
             </div>
@@ -633,8 +655,8 @@ export function SNISpoofPage({
           <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/12 px-2.5 py-1 font-medium text-emerald-400 ring-1 ring-emerald-500/25">
             <CheckCircle2 className="h-3.5 w-3.5" />
             {caps.os === "windows"
-              ? `WinDivert ${caps.driver_version || "2.2.2"} آماده (Administrator)`
-              : `Linux ${caps.backend} آماده (CAP_NET_ADMIN + CAP_NET_RAW)`}
+              ? t("snispoofProxy.readyWindows", { ver: caps.driver_version || "2.2.2" })
+              : t("snispoofProxy.readyLinux", { backend: caps.backend })}
           </span>
           {caps.driver_dir && (
             <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 font-mono">
@@ -647,7 +669,7 @@ export function SNISpoofPage({
       {status?.last_error && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>خطا: {status.last_error}</span>
+          <span>{t("snispoofProxy.errorPrefix", { error: status.last_error })}</span>
         </div>
       )}
 
@@ -655,11 +677,11 @@ export function SNISpoofPage({
       <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5">
         {(
           [
-            ["dash", "داشبورد"],
-            ["config", "تنظیمات و متدها"],
-            ["probe", "آزمایشگاه Probe"],
-            ["scan", "اسکنر Stage-2 SNI"],
-            ["logs", "لاگ زنده و راهنمای Xray"],
+            ["dash", t("snispoofProxy.tabDash")],
+            ["config", t("snispoofProxy.tabConfig")],
+            ["probe", t("snispoofProxy.tabProbe")],
+            ["scan", t("snispoofProxy.tabScan")],
+            ["logs", t("snispoofProxy.tabLogs")],
           ] as Array<[SubTab, string]>
         ).map(([id, label]) => (
           <button
@@ -682,38 +704,45 @@ export function SNISpoofPage({
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="glass-elevated rounded-2xl p-4">
-              <div className="text-xs text-[var(--text-muted)]">آدرس شنود / مقصد</div>
-              <div className="mt-1 font-mono text-sm font-bold text-[var(--text-primary)]">
+              <div className="text-xs text-[var(--text-muted)]">{t("snispoofProxy.kpiListenTitle")}</div>
+              <div className="mt-1 font-mono text-sm font-bold text-[var(--text-primary)]" dir="ltr">
                 {status?.listen || "127.0.0.1:40443"}
               </div>
-              <div className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]">
+              <div className="mt-0.5 font-mono text-xs text-[var(--text-secondary)]" dir="ltr">
                 → {status?.target || "-"}
               </div>
             </div>
             <div className="glass-elevated rounded-2xl p-4">
-              <div className="text-xs text-[var(--text-muted)]">متد فعال / آپتایم</div>
-              <div className="mt-1 font-mono text-sm font-bold text-cyan-400">
+              <div className="text-xs text-[var(--text-muted)]">{t("snispoofProxy.kpiMethodTitle")}</div>
+              <div className="mt-1 font-mono text-sm font-bold text-cyan-400" dir="ltr">
                 {status?.active_spec || status?.drop_mode || "-"}
               </div>
               <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                آپتایم: {fmtUptime(status?.uptime_sec || 0)}
+                {t("snispoofProxy.kpiUptime", { uptime: fmtUptime(status?.uptime_sec || 0) })}
               </div>
             </div>
             <div className="glass-elevated rounded-2xl p-4">
-              <div className="text-xs text-[var(--text-muted)]">اتصالات (فعال / کل)</div>
-              <div className="mt-1 font-mono text-sm font-bold text-[var(--text-primary)]">
-                {status?.stats?.active_conns || 0} / {status?.stats?.total_conns || 0}
+              <div className="text-xs text-[var(--text-muted)]">{t("snispoofProxy.kpiConnsTitle")}</div>
+              <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-sm font-bold text-[var(--text-primary)]">
+                <span dir="ltr">{status?.stats?.active_conns || 0}</span>
+                <span className="text-[var(--text-muted)]">/</span>
+                <span dir="ltr">{status?.stats?.total_conns || 0}</span>
               </div>
               <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                موفق: {status?.stats?.success_conns || 0} | خطا: {status?.stats?.error_conns || 0}
+                {t("snispoofProxy.kpiConnsSub", {
+                  ok: status?.stats?.success_conns || 0,
+                  err: status?.stats?.error_conns || 0,
+                })}
               </div>
             </div>
             <div className="glass-elevated rounded-2xl p-4">
-              <div className="text-xs text-[var(--text-muted)]">ترافیک عبوری (دانلود / آپلود)</div>
-              <div className="mt-1 font-mono text-sm font-bold text-[var(--text-primary)]">
-                {fmtBytes(status?.stats?.bytes_down || 0)} / {fmtBytes(status?.stats?.bytes_up || 0)}
+              <div className="text-xs text-[var(--text-muted)]">{t("snispoofProxy.kpiTrafficTitle")}</div>
+              <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-sm font-bold text-[var(--text-primary)]">
+                <span dir="ltr">{fmtBytes(status?.stats?.bytes_down || 0)}</span>
+                <span className="text-[var(--text-muted)]">/</span>
+                <span dir="ltr">{fmtBytes(status?.stats?.bytes_up || 0)}</span>
               </div>
-              <div className="mt-0.5 font-mono text-xs text-emerald-400">
+              <div className="mt-0.5 font-mono text-xs text-emerald-400" dir="ltr">
                 {rateMbps.toFixed(2)} Mbps
               </div>
             </div>
@@ -725,10 +754,10 @@ export function SNISpoofPage({
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                   <Zap className="h-4 w-4 text-cyan-400" />
-                  اتصال سریع پروفایل C2Ray به SNI-spoof
+                  {t("snispoofProxy.quickTitle")}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  آدرس سرور پروفایل انتخاب‌شده را به <span className="font-mono">{status?.listen || "127.0.0.1:40443"}</span> هدایت می‌کند و تداخل Fragment/DialMode را پاک می‌کند.
+                  {t("snispoofProxy.quickDesc", { listen: status?.listen || "127.0.0.1:40443" })}
                 </p>
               </div>
             </div>
@@ -739,7 +768,7 @@ export function SNISpoofPage({
                 className="min-w-[220px] flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 text-xs text-[var(--text-primary)]"
               >
                 {compatibleProfiles.length === 0 ? (
-                  <option value="">پروفایل VLESS / VMess / Trojan یافت نشد</option>
+                  <option value="">{t("snispoofProxy.quickNoProfiles")}</option>
                 ) : (
                   compatibleProfiles.map((p) => (
                     <option key={p.id} value={String(p.id)}>
@@ -754,7 +783,7 @@ export function SNISpoofPage({
                   checked={quickStartSvc}
                   onChange={(e) => setQuickStartSvc(e.target.checked)}
                 />
-                روشن کردن SNI-spoof
+                {t("snispoofProxy.quickOptStart")}
               </label>
               <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                 <input
@@ -762,7 +791,7 @@ export function SNISpoofPage({
                   checked={quickDisableFrag}
                   onChange={(e) => setQuickDisableFrag(e.target.checked)}
                 />
-                خاموش کردن Fragment Xray
+                {t("snispoofProxy.quickOptDisableFrag")}
               </label>
               <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
                 <input
@@ -770,7 +799,7 @@ export function SNISpoofPage({
                   checked={quickActivate}
                   onChange={(e) => setQuickActivate(e.target.checked)}
                 />
-                فعال‌سازی پروفایل در Xray
+                {t("snispoofProxy.quickOptActivate")}
               </label>
               <button
                 type="button"
@@ -779,7 +808,7 @@ export function SNISpoofPage({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-45"
               >
                 {applyingQuick ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-                اعمال و اتصال پروفایل
+                {t("snispoofProxy.quickApplyBtn")}
               </button>
             </div>
           </div>
@@ -789,7 +818,7 @@ export function SNISpoofPage({
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                 <Activity className="h-4 w-4 text-emerald-400" />
-                سلامت چرخش تطبیقی (Rotator Health)
+                {t("snispoofProxy.rotatorTitle")}
               </h2>
               <button
                 type="button"
@@ -798,33 +827,33 @@ export function SNISpoofPage({
                     .resetSNISpoofProxyRotator()
                     .then((st) => {
                       onStatusChange(st);
-                      pushToast("آمار Rotator بازنشانی شد.", "info");
+                      pushToast(t("snispoofProxy.toastRotatorReset"), "info");
                     })
                     .catch((e: Error) => pushToast(e.message, "error"))
                 }
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                بازنشانی آمار و Cooldown
+                {t("snispoofProxy.rotatorResetBtn")}
               </button>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-start text-xs">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                    <th className="py-2 pr-3">استراتژی</th>
-                    <th className="py-2 pr-3">وزن</th>
-                    <th className="py-2 pr-3">موفق</th>
-                    <th className="py-2 pr-3">خطا</th>
-                    <th className="py-2 pr-3">خطای متوالی</th>
-                    <th className="py-2">وضعیت</th>
+                    <th className="py-2 pe-3">{t("snispoofProxy.colStrategy")}</th>
+                    <th className="py-2 pe-3">{t("snispoofProxy.colWeight")}</th>
+                    <th className="py-2 pe-3">{t("snispoofProxy.colSuccess")}</th>
+                    <th className="py-2 pe-3">{t("snispoofProxy.colFailures")}</th>
+                    <th className="py-2 pe-3">{t("snispoofProxy.colConsecFails")}</th>
+                    <th className="py-2">{t("snispoofProxy.colStatus")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {!status?.rotator || status.rotator.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-4 text-center text-[var(--text-muted)]">
-                        در حالت rotate پس از شروع سرویس نمایش داده می‌شود.
+                        {t("snispoofProxy.rotatorEmpty")}
                       </td>
                     </tr>
                   ) : (
@@ -873,7 +902,7 @@ export function SNISpoofPage({
         <div className="space-y-4">
           {/* Saved Profiles */}
           <div className="glass-elevated flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">پروفایل‌های SNI-spoof</h2>
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">{t("snispoofProxy.profilesTitle")}</h2>
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={selectedSavedProf}
@@ -881,7 +910,7 @@ export function SNISpoofPage({
                 className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs"
               >
                 {savedProfiles.length === 0 ? (
-                  <option value="">(بدون پروفایل)</option>
+                  <option value="">{t("snispoofProxy.profilesEmpty")}</option>
                 ) : (
                   savedProfiles.map((p) => (
                     <option key={p} value={p}>
@@ -899,17 +928,17 @@ export function SNISpoofPage({
                     .then((res) => {
                       applyConfigToForm(res.config);
                       onStatusChange(res.status);
-                      pushToast(`پروفایل «${selectedSavedProf}» بارگذاری و اعمال شد.`, "success");
+                      pushToast(t("snispoofProxy.toastProfileLoaded", { name: selectedSavedProf }), "success");
                     })
                     .catch((e: Error) => pushToast(e.message, "error"))
                 }
                 className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs font-semibold hover:border-[var(--border-strong)] disabled:opacity-45"
               >
-                بارگذاری
+                {t("snispoofProxy.btnLoad")}
               </button>
               <input
                 type="text"
-                placeholder="نام پروفایل جدید"
+                placeholder={t("snispoofProxy.profileNamePlaceholder")}
                 value={newSavedProfName}
                 onChange={(e) => setNewSavedProfName(e.target.value)}
                 className="w-36 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs"
@@ -918,20 +947,20 @@ export function SNISpoofPage({
                 type="button"
                 onClick={() => {
                   const name = newSavedProfName.trim();
-                  if (!name) return pushToast("نام پروفایل را وارد کنید.", "error");
+                  if (!name) return pushToast(t("snispoofProxy.toastProfileNameRequired"), "error");
                   void api
                     .saveSNISpoofProxyProfile(name, cfg)
                     .then((res) => {
                       setSavedProfiles(res.profiles || []);
                       setSelectedSavedProf(name);
                       setNewSavedProfName("");
-                      pushToast(`پروفایل «${name}» ذخیره شد.`, "success");
+                      pushToast(t("snispoofProxy.toastProfileSaved", { name }), "success");
                     })
                     .catch((e: Error) => pushToast(e.message, "error"));
                 }}
                 className="rounded-xl bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500"
               >
-                ذخیره
+                {t("snispoofProxy.btnSave")}
               </button>
               <button
                 type="button"
@@ -943,13 +972,13 @@ export function SNISpoofPage({
                       const next = res.profiles || [];
                       setSavedProfiles(next);
                       setSelectedSavedProf(next[0] || "");
-                      pushToast(`پروفایل «${selectedSavedProf}» حذف شد.`, "info");
+                      pushToast(t("snispoofProxy.toastProfileDeleted", { name: selectedSavedProf }), "info");
                     })
                     .catch((e: Error) => pushToast(e.message, "error"))
                 }
                 className="rounded-xl bg-rose-600/80 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-45"
               >
-                حذف
+                {t("snispoofProxy.btnDelete")}
               </button>
             </div>
           </div>
@@ -958,7 +987,7 @@ export function SNISpoofPage({
           <div className="glass-elevated grid grid-cols-1 gap-4 rounded-2xl p-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                آدرس شنود محلی (<span className="font-mono">listen</span>)
+                {t("snispoofProxy.listenLabel")} (<span className="font-mono">listen</span>)
               </label>
               <input
                 type="text"
@@ -970,7 +999,7 @@ export function SNISpoofPage({
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                سرور مقصد (<span className="font-mono">target</span>)
+                {t("snispoofProxy.targetLabel")} (<span className="font-mono">target</span>)
               </label>
               <input
                 type="text"
@@ -986,20 +1015,20 @@ export function SNISpoofPage({
           {/* Strategy Selector */}
           <div className="glass-elevated space-y-4 rounded-2xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--text-primary)]">استراتژی حذف بسته جعلی</h2>
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">{t("snispoofProxy.strategyTitle")}</h2>
               <span className="text-xs text-[var(--text-secondary)]">
-                انتخاب فعلی: <b className="font-mono text-cyan-400">{cfg.spoof.drop_mode}</b>
+                {t("snispoofProxy.strategySelected")} <b className="font-mono text-cyan-400" dir="ltr">{cfg.spoof.drop_mode}</b>
               </span>
             </div>
 
             <div className="space-y-3">
               {STRATEGY_GROUPS.map((g) => (
-                <div key={g.cat} className="space-y-1.5">
+                <div key={g.catKey} className="space-y-1.5">
                   <div className="text-xs font-semibold text-[var(--text-secondary)]">
-                    {g.cat} <span className="font-normal text-[var(--text-muted)]">— {g.note}</span>
+                    {t(g.catKey)} <span className="font-normal text-[var(--text-muted)]">— {t(g.noteKey)}</span>
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {g.items.map(([val, desc]) => {
+                    {g.items.map(([val, descKey]) => {
                       const active = cfg.spoof.drop_mode === val;
                       return (
                         <button
@@ -1008,17 +1037,17 @@ export function SNISpoofPage({
                           onClick={() =>
                             setCfg({ ...cfg, spoof: { ...cfg.spoof, drop_mode: val } })
                           }
-                          className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition ${
+                          className={`flex flex-col items-start rounded-xl border p-2.5 text-start transition ${
                             active
                               ? "border-cyan-400/60 bg-cyan-500/15"
                               : "border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)]"
                           }`}
                         >
-                          <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
+                          <span className="font-mono text-xs font-bold text-[var(--text-primary)]" dir="ltr">
                             {val}
                           </span>
                           <span className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                            {desc}
+                            {t(descKey)}
                           </span>
                         </button>
                       );
@@ -1030,7 +1059,7 @@ export function SNISpoofPage({
 
             <div>
               <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                مقدار دقیق (<span className="font-mono">drop_mode</span> — قابل ویرایش دستی)
+                {t("snispoofProxy.dropModeCustomLabel")} (<span className="font-mono">drop_mode</span>)
               </label>
               <input
                 type="text"
@@ -1047,7 +1076,7 @@ export function SNISpoofPage({
           {/* SNI Pool */}
           <div className="glass-elevated space-y-3 rounded-2xl p-4">
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              دامنه‌های مجاز (<span className="font-mono text-xs text-[var(--text-muted)]">sni_pool</span>)
+              {t("snispoofProxy.sniPoolTitle")} (<span className="font-mono text-xs text-[var(--text-muted)]">sni_pool</span>)
             </h2>
             <div className="flex flex-wrap gap-2">
               {cfg.spoof.sni_pool.map((sni, idx) => (
@@ -1097,7 +1126,7 @@ export function SNISpoofPage({
                 }}
                 className="rounded-xl bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500"
               >
-                افزودن
+                {t("snispoofProxy.btnAdd")}
               </button>
             </div>
           </div>
@@ -1107,7 +1136,7 @@ export function SNISpoofPage({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                  مرز برش (<span className="font-mono">d222_split_mode</span>)
+                  {t("snispoofProxy.splitModeLabel")} (<span className="font-mono">d222_split_mode</span>)
                 </label>
                 <select
                   dir="ltr"
@@ -1117,13 +1146,13 @@ export function SNISpoofPage({
                   }
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-2 font-mono text-xs"
                 >
-                  <option value="sni">sni (پیشنهادی)</option>
-                  <option value="decoy">decoy (کلاسیک)</option>
+                  <option value="sni">{t("snispoofProxy.splitModeSni")}</option>
+                  <option value="decoy">{t("snispoofProxy.splitModeDecoy")}</option>
                 </select>
               </div>
               <div>
                 <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                  مکث settle min / max (ms)
+                  {t("snispoofProxy.settleLabel")}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -1149,7 +1178,7 @@ export function SNISpoofPage({
                 </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">سطح لاگ</label>
+                <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.logLevelLabel")}</label>
                 <select
                   dir="ltr"
                   value={cfg.log.level || "info"}
@@ -1166,12 +1195,12 @@ export function SNISpoofPage({
 
             <details className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/50 p-3">
               <summary className="cursor-pointer text-xs font-semibold text-[var(--text-primary)]">
-                تنظیمات پیشرفته
+                {t("snispoofProxy.advancedTitle")}
               </summary>
               <div className="mt-3 space-y-4">
                 <div>
                   <div className="mb-1.5 text-xs text-[var(--text-secondary)]">
-                    استخر چرخش (<span className="font-mono">rotate_pool</span> — خالی = پیش‌فرض)
+                    {t("snispoofProxy.rotatePoolLabel")} (<span className="font-mono">rotate_pool</span>)
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {allRotateModes.map((m) => {
@@ -1201,7 +1230,7 @@ export function SNISpoofPage({
 
                 <div>
                   <div className="mb-1.5 text-xs text-[var(--text-secondary)]">
-                    تنوع پیلود (<span className="font-mono">payload_pool</span>)
+                    {t("snispoofProxy.payloadPoolLabel")} (<span className="font-mono">payload_pool</span>)
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {payloadModes.map((m) => {
@@ -1231,7 +1260,7 @@ export function SNISpoofPage({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs text-[var(--text-secondary)]">TTL پایه</label>
+                    <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.baseTtlLabel")}</label>
                     <input
                       type="number"
                       min={1}
@@ -1325,14 +1354,14 @@ export function SNISpoofPage({
                           setCfg({ ...cfg, dns: { ...cfg.dns, enabled: e.target.checked } })
                         }
                       />
-                      DNS خودکار برای SNI ناشناس
+                      {t("snispoofProxy.autoDnsLabel")}
                     </label>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs text-[var(--text-secondary)]">Hex Payload (اختیاری)</label>
+                    <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.hexPayloadLabel")}</label>
                     <input
                       type="text"
                       dir="ltr"
@@ -1372,7 +1401,7 @@ export function SNISpoofPage({
 
                 <div>
                   <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                    نگاشت چندمقصدی (<span className="font-mono">destinations</span> JSON)
+                    {t("snispoofProxy.destinationsLabel")} (<span className="font-mono">destinations</span> JSON)
                   </label>
                   <textarea
                     dir="ltr"
@@ -1392,7 +1421,7 @@ export function SNISpoofPage({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-4 py-2 text-xs font-semibold hover:border-[var(--border-strong)]"
               >
                 <Save className="h-3.5 w-3.5" />
-                فقط ذخیره
+                {t("snispoofProxy.btnSaveOnly")}
               </button>
               <button
                 type="button"
@@ -1400,7 +1429,7 @@ export function SNISpoofPage({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                ذخیره و اعمال
+                {t("snispoofProxy.btnSaveApply")}
               </button>
             </div>
           </div>
@@ -1412,14 +1441,14 @@ export function SNISpoofPage({
         <div className="space-y-4">
           <div className="glass-elevated space-y-4 rounded-2xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--text-primary)]">آزمایشگاه تشخیص DPI (probe)</h2>
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">{t("snispoofProxy.probeTitle")}</h2>
               <div className="flex gap-2">
                 <button
                   type="button"
                   disabled={Boolean(status?.probe_running)}
                   onClick={() => {
                     setProbeRows([]);
-                    setProbeMsg("در حال اجرای تست Probe (لطفاً چند ثانیه صبر کنید)...");
+                    setProbeMsg(t("snispoofProxy.probeRunning"));
                     void api
                       .runSNISpoofProxyProbe({
                         target_ip: prIP.trim(),
@@ -1435,7 +1464,7 @@ export function SNISpoofPage({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-45"
                 >
                   {status?.probe_running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-                  شروع تست Probe
+                  {t("snispoofProxy.probeStartBtn")}
                 </button>
                 <button
                   type="button"
@@ -1443,7 +1472,7 @@ export function SNISpoofPage({
                   onClick={() => void api.cancelSNISpoofProxyProbe().catch(() => {})}
                   className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-45"
                 >
-                  لغو
+                  {t("snispoofProxy.btnCancel")}
                 </button>
               </div>
             </div>
@@ -1476,14 +1505,14 @@ export function SNISpoofPage({
                   onChange={(e) => setPrSuite(e.target.value)}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 font-mono text-xs"
                 >
-                  <option value="default">default (ماتریس کامل)</option>
+                  <option value="default">{t("snispoofProxy.probeSuiteDefault")}</option>
                   <option value="ipopt-d222">ipopt-d222</option>
                   <option value="ablation">ablation</option>
                   <option value="settle">settle (0..140ms)</option>
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">Target SNI (مسدود)</label>
+                <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.probeTargetSniLabel")}</label>
                 <input
                   type="text"
                   dir="ltr"
@@ -1493,7 +1522,7 @@ export function SNISpoofPage({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">Decoy SNI (مجاز)</label>
+                <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.probeDecoySniLabel")}</label>
                 <input
                   type="text"
                   dir="ltr"
@@ -1526,29 +1555,29 @@ export function SNISpoofPage({
               </div>
             </div>
 
-            <div className="text-xs text-[var(--text-secondary)]">{probeMsg}</div>
+            <div className="text-xs text-[var(--text-secondary)]">{probeMsg || t("snispoofProxy.probeReady")}</div>
           </div>
 
           <div className="glass-elevated overflow-x-auto rounded-2xl p-4">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                  <th className="py-2 pr-3">استراتژی</th>
-                  <th className="py-2 pr-3">OK</th>
-                  <th className="py-2 pr-3">SID</th>
-                  <th className="py-2 pr-3">STTL</th>
-                  <th className="py-2 pr-3">RST</th>
-                  <th className="py-2 pr-3">ICMP</th>
-                  <th className="py-2 pr-3">Latency</th>
-                  <th className="py-2 pr-3">جزئیات</th>
-                  <th className="py-2">عملیات</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colStrategy")}</th>
+                  <th className="py-2 pe-3">OK</th>
+                  <th className="py-2 pe-3">SID</th>
+                  <th className="py-2 pe-3">STTL</th>
+                  <th className="py-2 pe-3">RST</th>
+                  <th className="py-2 pe-3">ICMP</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colLatency")}</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colDetails")}</th>
+                  <th className="py-2">{t("snispoofProxy.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {probeRows.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-4 text-center text-[var(--text-muted)]">
-                      هنوز تستی اجرا نشده است.
+                      {t("snispoofProxy.probeEmpty")}
                     </td>
                   </tr>
                 ) : (
@@ -1592,7 +1621,7 @@ export function SNISpoofPage({
                               }
                               className="rounded-lg bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500"
                             >
-                              اعمال
+                              {t("snispoofProxy.btnApply")}
                             </button>
                           )}
                         </td>
@@ -1612,9 +1641,9 @@ export function SNISpoofPage({
           <div className="glass-elevated space-y-4 rounded-2xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">اسکنر بقای مرحله ۲ (scan-sni)</h2>
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">{t("snispoofProxy.scanTitle")}</h2>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  تست دانلود ۲ مگابایتی و آپلود ۵۰۰ کیلوبایتی از طریق SOCKS5؛ در حین اسکن، پروکسی اصلی SNI-spoof موقتاً متوقف و سپس روشن می‌شود.
+                  {t("snispoofProxy.scanDesc")}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1624,7 +1653,7 @@ export function SNISpoofPage({
                   onClick={() => {
                     setScanRows([]);
                     setScanPassed([]);
-                    setScanMsg("در حال آماده‌سازی اسکن...");
+                    setScanMsg(t("snispoofProxy.scanPreparing"));
                     const candidates = scCandidates
                       .trim()
                       .split(/[\n,]+/)
@@ -1648,7 +1677,7 @@ export function SNISpoofPage({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-45"
                 >
                   {status?.scan_running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-                  شروع اسکن
+                  {t("snispoofProxy.scanStartBtn")}
                 </button>
                 <button
                   type="button"
@@ -1656,7 +1685,7 @@ export function SNISpoofPage({
                   onClick={() => void api.cancelSNISpoofProxyScan().catch(() => {})}
                   className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-45"
                 >
-                  لغو
+                  {t("snispoofProxy.btnCancel")}
                 </button>
                 <button
                   type="button"
@@ -1671,7 +1700,7 @@ export function SNISpoofPage({
                   }}
                   className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45"
                 >
-                  افزودن دامنه‌های موفق به sni_pool
+                  {t("snispoofProxy.scanAddToPoolBtn")}
                 </button>
               </div>
             </div>
@@ -1684,11 +1713,11 @@ export function SNISpoofPage({
                     checked={scResolveEach}
                     onChange={(e) => setScResolveEach(e.target.checked)}
                   />
-                  تارگت کردن IP اختصاصی هر دامنه (DNS خودکار)
+                  {t("snispoofProxy.scanResolveEach")}
                 </label>
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">IP ثابت (وقتی تیک بالا خاموش باشد)</label>
+                <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.scanStaticIpLabel")}</label>
                 <input
                   type="text"
                   dir="ltr"
@@ -1699,7 +1728,7 @@ export function SNISpoofPage({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">SOCKS5 محلی (پیش‌فرض C2Ray)</label>
+                <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.scanSocks5Label")}</label>
                 <input
                   type="text"
                   dir="ltr"
@@ -1719,7 +1748,7 @@ export function SNISpoofPage({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">حجم دانلود / آپلود (بایت)</label>
+                <label className="mb-1 block text-xs text-[var(--text-secondary)]">{t("snispoofProxy.scanBytesLabel")}</label>
                 <div className="flex gap-2">
                   <input
                     type="number"
@@ -1760,7 +1789,7 @@ export function SNISpoofPage({
 
             <div>
               <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                دامنه‌های کاندیدا (هر خط یک دامنه، یا <span className="font-mono">domain=ip</span>؛ خالی = لیست پیش‌فرض ۵۰ دامنه)
+                {t("snispoofProxy.scanCandidatesLabel")}
               </label>
               <textarea
                 dir="ltr"
@@ -1771,31 +1800,31 @@ export function SNISpoofPage({
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-2.5 font-mono text-xs"
               />
             </div>
-            <div className="text-xs text-[var(--text-secondary)]">{scanMsg}</div>
+            <div className="text-xs text-[var(--text-secondary)]">{scanMsg || t("snispoofProxy.scanReady")}</div>
           </div>
 
           <div className="glass-elevated overflow-x-auto rounded-2xl p-4">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                  <th className="py-2 pr-3">دامنه</th>
-                  <th className="py-2 pr-3">TARGET_IP</th>
-                  <th className="py-2 pr-3">نتیجه</th>
-                  <th className="py-2 pr-3">HTTP</th>
-                  <th className="py-2 pr-3">دریافتی</th>
-                  <th className="py-2 pr-3">TTFB</th>
-                  <th className="py-2 pr-3">Eff Mbps</th>
-                  <th className="py-2 pr-3">Stream Mbps</th>
-                  <th className="py-2 pr-3">Up Mbps</th>
-                  <th className="py-2 pr-3">جزئیات</th>
-                  <th className="py-2">عملیات</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colDomain")}</th>
+                  <th className="py-2 pe-3">TARGET_IP</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colResult")}</th>
+                  <th className="py-2 pe-3">HTTP</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colReceived")}</th>
+                  <th className="py-2 pe-3">TTFB</th>
+                  <th className="py-2 pe-3">Eff Mbps</th>
+                  <th className="py-2 pe-3">Stream Mbps</th>
+                  <th className="py-2 pe-3">Up Mbps</th>
+                  <th className="py-2 pe-3">{t("snispoofProxy.colDetails")}</th>
+                  <th className="py-2">{t("snispoofProxy.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {scanRows.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="py-4 text-center text-[var(--text-muted)]">
-                      هنوز اسکنی اجرا نشده است.
+                      {t("snispoofProxy.scanEmpty")}
                     </td>
                   </tr>
                 ) : (
@@ -1839,7 +1868,7 @@ export function SNISpoofPage({
                               }
                               className="rounded-lg bg-cyan-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500"
                             >
-                              اعمال (IP + SNI)
+                              {t("snispoofProxy.scanApplyBtn")}
                             </button>
                           )}
                         </td>
@@ -1860,7 +1889,7 @@ export function SNISpoofPage({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
                 <Terminal className="h-4 w-4 text-cyan-400" />
-                لاگ زنده SNI-spoof
+                {t("snispoofProxy.logsTitle")}
               </h2>
               <div className="flex flex-wrap items-center gap-2">
                 <select
@@ -1877,7 +1906,7 @@ export function SNISpoofPage({
                 </select>
                 <input
                   type="text"
-                  placeholder="جستجو در لاگ..."
+                  placeholder={t("snispoofProxy.logsSearchPlaceholder")}
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs"
@@ -1887,7 +1916,7 @@ export function SNISpoofPage({
                   onClick={() => setLogPaused((v) => !v)}
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs"
                 >
-                  {logPaused ? "ادامه اسکرول" : "توقف اسکرول"}
+                  {logPaused ? t("snispoofProxy.logsResume") : t("snispoofProxy.logsPause")}
                 </button>
                 <button
                   type="button"
@@ -1900,7 +1929,7 @@ export function SNISpoofPage({
                   className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  پاک‌سازی
+                  {t("snispoofProxy.logsClear")}
                 </button>
                 <button
                   type="button"
@@ -1923,7 +1952,7 @@ export function SNISpoofPage({
                   }}
                   className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-3 py-1.5 text-xs"
                 >
-                  ذخیره فایل
+                  {t("snispoofProxy.logsExport")}
                 </button>
               </div>
             </div>
@@ -1934,7 +1963,7 @@ export function SNISpoofPage({
               className="h-72 overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-black/40 p-3 font-mono text-[11px] leading-relaxed"
             >
               {filteredLogs.length === 0 ? (
-                <div className="text-[var(--text-muted)]">لاگی برای نمایش وجود ندارد.</div>
+                <div className="text-[var(--text-muted)]">{t("snispoofProxy.logsEmpty")}</div>
               ) : (
                 filteredLogs.map((l, idx) => {
                   const kv = l.attrs
@@ -1962,22 +1991,22 @@ export function SNISpoofPage({
           </div>
 
           <div className="glass-elevated space-y-3 rounded-2xl p-4">
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">راهنمای اتصال Xray</h2>
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">{t("snispoofProxy.xrayGuideTitle")}</h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              می‌توانید از کارت «اتصال سریع پروفایل» در تب داشبورد استفاده کنید، یا در کانفیگ VLESS / VMess / Trojan خود فیلدهای زیر را دستی تنظیم نمایید:
+              {t("snispoofProxy.xrayGuideDesc")}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
-                <div className="text-[11px] text-[var(--text-muted)]">Address (آدرس سرور)</div>
+                <div className="text-[11px] text-[var(--text-muted)]">{t("snispoofProxy.xrayGuideAddr")}</div>
                 <div className="mt-1 font-mono text-sm font-bold">127.0.0.1</div>
               </div>
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
-                <div className="text-[11px] text-[var(--text-muted)]">Port (پورت)</div>
+                <div className="text-[11px] text-[var(--text-muted)]">{t("snispoofProxy.xrayGuidePort")}</div>
                 <div className="mt-1 font-mono text-sm font-bold">{listenPort}</div>
               </div>
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
-                <div className="text-[11px] text-[var(--text-muted)]">Fragment داخلی Xray</div>
-                <div className="mt-1 text-sm font-bold text-amber-400">خاموش (Off)</div>
+                <div className="text-[11px] text-[var(--text-muted)]">{t("snispoofProxy.xrayGuideFrag")}</div>
+                <div className="mt-1 text-sm font-bold text-amber-400">{t("snispoofProxy.xrayGuideFragOff")}</div>
               </div>
             </div>
           </div>

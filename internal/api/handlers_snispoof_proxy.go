@@ -252,8 +252,6 @@ func (s *Server) handleSNISpoofProxyApplyProfile(w http.ResponseWriter, r *http.
 
 	prof.Address = host
 	prof.Port = port
-	// Clear per-profile DialMode so packets aren't double-spoofed.
-	prof.Settings.DialMode = ""
 
 	disableFrag := true
 	if body.DisableFragment != nil {

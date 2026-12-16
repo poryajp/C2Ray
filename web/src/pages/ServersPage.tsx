@@ -63,7 +63,6 @@ import type {
   HysteriaStatus,
   Profile,
   PsiphonStatus,
-  SNISpoofScanEvent,
   Subscription,
   TestJobStatus,
   TestMode,
@@ -79,7 +78,6 @@ interface ServersPageProps {
   hysteriaStatus: HysteriaStatus | null;
   dnstunnelStatus: DNSTunnelStatus | null;
   aetherScanEvent: AetherScanEvent | null;
-  sniSpoofScanEvent?: SNISpoofScanEvent | null;
   firefoxvpnStatus: FirefoxVPNStatus | null;
   firefoxvpnPingEvent: FirefoxVPNPingStreamEvent | null;
   firefoxvpnRelayEvent: FirefoxVPNRelayStreamEvent | null;
@@ -107,7 +105,6 @@ export function ServersPage({
   hysteriaStatus,
   dnstunnelStatus,
   aetherScanEvent,
-  sniSpoofScanEvent,
   firefoxvpnStatus,
   firefoxvpnPingEvent,
   firefoxvpnRelayEvent,
@@ -2107,7 +2104,6 @@ export function ServersPage({
         dnsPoolsVersion={dnsPoolsVersion}
         onOpenDNSScanner={onOpenDNSScanner}
         aetherScanEvent={aetherScanEvent}
-        sniSpoofScanEvent={sniSpoofScanEvent}
         firefoxvpnStatus={firefoxvpnStatus}
         firefoxvpnPingEvent={firefoxvpnPingEvent}
         firefoxvpnRelayEvent={firefoxvpnRelayEvent}

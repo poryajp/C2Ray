@@ -46,11 +46,10 @@ func (s *Server) handleCoreStatus(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleCoreReleases(w http.ResponseWriter, r *http.Request) {
 	useProxy := r.URL.Query().Get("use_proxy") == "true"
-	source := r.URL.Query().Get("source")
 	socksPort := s.currentSocksPort(r.Context())
 	client := updater.HTTPClient(useProxy && s.isProxyRunning(), socksPort, 30*time.Second)
 
-	releases, err := updater.ListReleasesForSource(r.Context(), client, "", source, 15)
+	releases, err := updater.ListReleases(r.Context(), client, "", 15)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -60,7 +59,6 @@ func (s *Server) handleCoreReleases(w http.ResponseWriter, r *http.Request) {
 
 type installCoreRequest struct {
 	Version   string `json:"version"`
-	Source    string `json:"source,omitempty"`
 	UseProxy  bool   `json:"use_proxy"`
 	MirrorURL string `json:"mirror_url"`
 }
@@ -75,12 +73,10 @@ func (s *Server) handleCoreInstall(w http.ResponseWriter, r *http.Request) {
 	wasRunning := s.proc.Status().Running
 	socksPort := s.currentSocksPort(r.Context())
 	client := updater.HTTPClient(body.UseProxy && s.isProxyRunning(), socksPort, 5*time.Minute)
-	srcID, repo := updater.NormalizeCoreSource(body.Source)
-	s.proc.AppendLog("c2ray", "info", fmt.Sprintf("installing %s (%s)...", repo, body.Version))
+	s.proc.AppendLog("c2ray", "info", fmt.Sprintf("installing Xray-core (%s)...", body.Version))
 
 	info, err := updater.InstallCore(r.Context(), updater.InstallOptions{
 		Version:   body.Version,
-		Source:    srcID,
 		BinDir:    s.cfg.BinDir(),
 		TmpDir:    s.cfg.TmpDir(),
 		MirrorURL: body.MirrorURL,

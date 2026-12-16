@@ -27,7 +27,6 @@ import (
 	"c2ray/internal/hysteria"
 	"c2ray/internal/model"
 	"c2ray/internal/psiphon"
-	"c2ray/internal/snispoof"
 	sniproxyctrl "c2ray/internal/snispoofproxy/controller"
 	"c2ray/internal/store"
 	"c2ray/internal/subscription"
@@ -62,7 +61,6 @@ type Server struct {
 	hysteria      *hysteria.Manager
 	dnstunnel     *dnstunnel.Manager
 	dnsScanner    *dnstunnel.Scanner
-	sniScanner    *snispoof.Scanner
 	sniSpoofProxy *sniproxyctrl.Controller
 	firefoxvpn    *firefoxvpn.Manager
 	hub           *WSHub
@@ -132,9 +130,6 @@ func NewServer(
 	)
 	dnsScanner := dnstunnel.NewScanner(dnsTunnelMgr.BinPath, cfg.DNSTunnelDir(), cfg.TmpDir(), func(ev dnstunnel.ScanEvent) {
 		hub.Broadcast("dnstunnel_scan", ev)
-	})
-	sniScanner := snispoof.NewScanner(func(ev snispoof.ScanEvent) {
-		hub.Broadcast("snispoof_scan", ev)
 	})
 
 	ffvpnMgr := firefoxvpn.NewManager(cfg.BinDir(), cfg.FirefoxVPNDir(), cfg.TmpDir(), log)
@@ -269,7 +264,6 @@ func NewServer(
 		hysteria:       hysteriaMgr,
 		dnstunnel:      dnsTunnelMgr,
 		dnsScanner:     dnsScanner,
-		sniScanner:     sniScanner,
 		sniSpoofProxy:  sniSpoofProxyCtrl,
 		firefoxvpn:     ffvpnMgr,
 		hub:            hub,
@@ -440,8 +434,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/aether/keys/{file}", s.requireAuth(http.HandlerFunc(s.handleAetherKeyDelete)))
 	mux.Handle("POST /api/v1/aether/scan", s.requireAuth(http.HandlerFunc(s.handleAetherScan)))
 	mux.Handle("POST /api/v1/aether/scan/cancel", s.requireAuth(http.HandlerFunc(s.handleAetherScanCancel)))
-	mux.Handle("POST /api/v1/snispoof/scan", s.requireAuth(http.HandlerFunc(s.handleSNISpoofScan)))
-	mux.Handle("POST /api/v1/snispoof/scan/cancel", s.requireAuth(http.HandlerFunc(s.handleSNISpoofScanCancel)))
 	mux.Handle("GET /api/v1/snispoof-proxy/status", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyStatus)))
 	mux.Handle("GET /api/v1/snispoof-proxy/meta", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyMeta)))
 	mux.Handle("POST /api/v1/snispoof-proxy/driver/install", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyDriverInstall)))

@@ -366,7 +366,6 @@ type ProfileSettings struct {
 	XHTTPRawJSON              string               `json:"xhttp_raw_json,omitempty"`
 	FinalMaskJSON             string               `json:"finalmask_json,omitempty"`
 	SockoptJSON               string               `json:"sockopt_json,omitempty"`
-	DialMode                  string               `json:"dial_mode,omitempty"`
 	SendThrough               string               `json:"send_through,omitempty"`
 	TargetStrategy            string               `json:"target_strategy,omitempty"`
 	DialerProxyID             *int64               `json:"dialer_proxy_id,omitempty"`

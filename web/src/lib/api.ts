@@ -47,8 +47,6 @@ import type {
   RouteTestResult,
   RoutingRule,
   RoutingSet,
-  SNISpoofScanEvent,
-  SNISpoofScanRequest,
   Subscription,
   TUNStatusResponse,
   TestJobStatus,
@@ -185,11 +183,10 @@ export const getCoreStatus = () =>
     geo: GeoStatus;
   }>("/api/v1/core/status");
 
-export const getCoreReleases = (useProxy = false, source?: string) => {
+export const getCoreReleases = (useProxy = false) => {
   const params = new URLSearchParams({
     use_proxy: useProxy ? "true" : "false",
   });
-  if (source) params.set("source", source);
   return request<{ releases: ReleaseInfo[] }>(
     `/api/v1/core/releases?${params.toString()}`,
   );
@@ -197,7 +194,6 @@ export const getCoreReleases = (useProxy = false, source?: string) => {
 
 export const installCore = (payload: {
   version: string;
-  source?: string;
   use_proxy: boolean;
   mirror_url: string;
 }) =>
@@ -298,17 +294,6 @@ export const scanAetherEndpoint = (payload: {
 
 export const cancelAetherScan = () =>
   request<{ cancelled: boolean }>("/api/v1/aether/scan/cancel", {
-    method: "POST",
-  });
-
-export const scanSNISpoof = (payload: SNISpoofScanRequest) =>
-  request<{ result: SNISpoofScanEvent }>("/api/v1/snispoof/scan", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-
-export const cancelSNISpoofScan = () =>
-  request<{ cancelled: boolean }>("/api/v1/snispoof/scan/cancel", {
     method: "POST",
   });
 

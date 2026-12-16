@@ -278,8 +278,8 @@ func TestWebSocketUpgradeAndLiveEvents(t *testing.T) {
 
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	gotTypes := map[string]bool{}
-	// Read initial core_status + aether_status + psiphon_status + hysteria_status + dnstunnel_status + firefoxvpn_status + startup log replay
-	for i := 0; i < 7; i++ {
+	// Read initial core_status + aether_status + psiphon_status + hysteria_status + dnstunnel_status + firefoxvpn_status + snispoof_proxy_status + startup log replay
+	for i := 0; i < 8; i++ {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			t.Fatalf("read initial ws msg %d: %v", i, err)
@@ -291,8 +291,8 @@ func TestWebSocketUpgradeAndLiveEvents(t *testing.T) {
 			gotTypes[env.Type] = true
 		}
 	}
-	if !gotTypes["core_status"] || !gotTypes["aether_status"] || !gotTypes["psiphon_status"] || !gotTypes["hysteria_status"] || !gotTypes["dnstunnel_status"] || !gotTypes["firefoxvpn_status"] || !gotTypes["log"] {
-		t.Fatalf("expected initial core_status, aether_status, psiphon_status, hysteria_status, dnstunnel_status, firefoxvpn_status and log over WS, got %+v", gotTypes)
+	if !gotTypes["core_status"] || !gotTypes["aether_status"] || !gotTypes["psiphon_status"] || !gotTypes["hysteria_status"] || !gotTypes["dnstunnel_status"] || !gotTypes["firefoxvpn_status"] || !gotTypes["snispoof_proxy_status"] || !gotTypes["log"] {
+		t.Fatalf("expected initial core_status, aether_status, psiphon_status, hysteria_status, dnstunnel_status, firefoxvpn_status, snispoof_proxy_status and log over WS, got %+v", gotTypes)
 	}
 
 	// Broadcast live traffic & download_progress and verify delivery
@@ -1231,5 +1231,114 @@ func TestSettingsCoreLogLevelNormalization(t *testing.T) {
 		if putResp.Settings.Core.LogLevel != tc.want {
 			t.Fatalf("input %q: got log_level %q, want %q", tc.input, putResp.Settings.Core.LogLevel, tc.want)
 		}
+	}
+}
+
+func TestSNISpoofProxyAPIRoutes(t *testing.T) {
+	handler := setupTestServer(t)
+
+	setupReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewBufferString(`{"password":"secret123"}`))
+	setupReq.RemoteAddr = "127.0.0.1:1234"
+	setupRes := httptest.NewRecorder()
+	handler.ServeHTTP(setupRes, setupReq)
+	if setupRes.Code != http.StatusOK || len(setupRes.Result().Cookies()) == 0 {
+		t.Fatalf("auth setup failed: %d (%s)", setupRes.Code, setupRes.Body.String())
+	}
+	cookie := setupRes.Result().Cookies()[0]
+
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var rdr *bytes.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rdr = bytes.NewReader(raw)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.AddCookie(cookie)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		return res
+	}
+
+	if res := doReq(http.MethodGet, "/api/v1/snispoof-proxy/status", nil); res.Code != http.StatusOK {
+		t.Fatalf("GET status = %d (%s)", res.Code, res.Body.String())
+	}
+	if res := doReq(http.MethodGet, "/api/v1/snispoof-proxy/meta", nil); res.Code != http.StatusOK {
+		t.Fatalf("GET meta = %d (%s)", res.Code, res.Body.String())
+	}
+
+	res := doReq(http.MethodGet, "/api/v1/snispoof-proxy/config", nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET config = %d (%s)", res.Code, res.Body.String())
+	}
+	var cfgMap map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &cfgMap); err != nil {
+		t.Fatal(err)
+	}
+	cfgMap["listen"] = "127.0.0.1:41443"
+	cfgMap["target"] = "104.17.148.22:443"
+	if res := doReq(http.MethodPut, "/api/v1/snispoof-proxy/config?restart=false", cfgMap); res.Code != http.StatusOK {
+		t.Fatalf("PUT config = %d (%s)", res.Code, res.Body.String())
+	}
+
+	// Save / List / Load / Delete profile
+	if res := doReq(http.MethodPost, "/api/v1/snispoof-proxy/profiles/save", map[string]any{"name": "test-prof"}); res.Code != http.StatusOK {
+		t.Fatalf("save profile = %d (%s)", res.Code, res.Body.String())
+	}
+	if res := doReq(http.MethodGet, "/api/v1/snispoof-proxy/profiles", nil); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "test-prof") {
+		t.Fatalf("list profiles = %d (%s)", res.Code, res.Body.String())
+	}
+	if res := doReq(http.MethodPost, "/api/v1/snispoof-proxy/profiles/load", map[string]any{"name": "test-prof", "restart": false}); res.Code != http.StatusOK {
+		t.Fatalf("load profile = %d (%s)", res.Code, res.Body.String())
+	}
+	if res := doReq(http.MethodPost, "/api/v1/snispoof-proxy/profiles/delete", map[string]any{"name": "test-prof"}); res.Code != http.StatusOK {
+		t.Fatalf("delete profile = %d (%s)", res.Code, res.Body.String())
+	}
+
+	// Quick-connect: create a VLESS profile with DialMode and apply SNI-spoof to it.
+	createRes := doReq(http.MethodPost, "/api/v1/profiles", map[string]any{
+		"remark":   "cf-vless",
+		"protocol": "vless",
+		"address":  "104.16.10.10",
+		"port":     443,
+		"settings": map[string]any{
+			"uuid":      "11111111-1111-1111-1111-111111111111",
+			"network":   "ws",
+			"security":  "tls",
+			"sni":       "example.com",
+			"dial_mode": "Decoy222.auto.www.speedtest.net",
+		},
+	})
+	if createRes.Code != http.StatusCreated {
+		t.Fatalf("create profile = %d (%s)", createRes.Code, createRes.Body.String())
+	}
+	var created struct {
+		Profile model.Profile `json:"profile"`
+	}
+	if err := json.Unmarshal(createRes.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	applyRes := doReq(http.MethodPost, "/api/v1/snispoof-proxy/apply-profile", map[string]any{
+		"profile_id":       created.Profile.ID,
+		"start_service":    false,
+		"activate_profile": false,
+	})
+	if applyRes.Code != http.StatusOK {
+		t.Fatalf("apply-profile = %d (%s)", applyRes.Code, applyRes.Body.String())
+	}
+	var applied struct {
+		Profile model.Profile `json:"profile"`
+	}
+	if err := json.Unmarshal(applyRes.Body.Bytes(), &applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied.Profile.Address != "127.0.0.1" || applied.Profile.Port != 41443 || applied.Profile.Settings.DialMode != "" {
+		t.Fatalf("unexpected applied profile: addr=%s port=%d dial_mode=%q", applied.Profile.Address, applied.Profile.Port, applied.Profile.Settings.DialMode)
 	}
 }

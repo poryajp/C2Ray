@@ -41,6 +41,7 @@ export const ru: TranslationDict = {
   "nav.subsShort": "Подписки",
   "nav.routing": "Маршрутизация",
   "nav.core": "Ядро",
+  "nav.snispoof": "SNI-spoof",
   "nav.connections": "Соединения",
   "nav.liveShort": "Сеть",
   "nav.logs": "Журнал",

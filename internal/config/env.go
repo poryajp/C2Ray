@@ -21,6 +21,7 @@ type Config struct {
 	AutoInstallAether     bool
 	AutoInstallPsiphon    bool
 	AutoInstallFirefoxVPN bool
+	AutoInstallWinDivert  bool
 	AutoStartCore         bool
 	MirrorURL         string
 	WaitPID           int
@@ -40,6 +41,7 @@ func Load() Config {
 		AutoInstallAether:     envBool("C2RAY_AUTO_INSTALL_AETHER", false),
 		AutoInstallPsiphon:    envBool("C2RAY_AUTO_INSTALL_PSIPHON", false),
 		AutoInstallFirefoxVPN: envBool("C2RAY_AUTO_INSTALL_FIREFOXVPN", false),
+		AutoInstallWinDivert:  envBool("C2RAY_AUTO_INSTALL_WINDIVERT", false),
 		AutoStartCore:         envBool("C2RAY_AUTO_START", true),
 		MirrorURL:         strings.TrimSpace(os.Getenv("C2RAY_MIRROR_URL")),
 	}
@@ -55,6 +57,7 @@ func Load() Config {
 	fs.BoolVar(&cfg.AutoInstallAether, "auto-install-aether", cfg.AutoInstallAether, "Auto-download Aether on first boot if missing")
 	fs.BoolVar(&cfg.AutoInstallPsiphon, "auto-install-psiphon", cfg.AutoInstallPsiphon, "Auto-download Psiphon on first boot if missing")
 	fs.BoolVar(&cfg.AutoInstallFirefoxVPN, "auto-install-firefoxvpn", cfg.AutoInstallFirefoxVPN, "Auto-download Firefox VPN core on first boot if missing")
+	fs.BoolVar(&cfg.AutoInstallWinDivert, "auto-install-windivert", cfg.AutoInstallWinDivert, "Auto-download WinDivert on first boot if missing (Windows)")
 	fs.BoolVar(&cfg.AutoStartCore, "auto-start", cfg.AutoStartCore, "Auto-start core on boot when an active profile exists")
 	fs.IntVar(&cfg.WaitPID, "wait-pid", 0, "Internal: wait for prior PID to exit before binding ports")
 	_ = fs.Parse(os.Args[1:])
@@ -116,6 +119,11 @@ func (c Config) FirefoxVPNDir() string {
 	return filepath.Join(c.DataDir, "firefoxvpn")
 }
 
+// SNISpoofDir returns the persistent directory storing SNI-spoof proxy config and profiles.
+func (c Config) SNISpoofDir() string {
+	return filepath.Join(c.DataDir, "snispoof")
+}
+
 // EnsureDirs creates the data directory and all required subdirectories.
 func (c Config) EnsureDirs() error {
 	dirs := []string{
@@ -129,6 +137,7 @@ func (c Config) EnsureDirs() error {
 		c.DNSTunnelDir(),
 		c.PsiphonDir(),
 		c.FirefoxVPNDir(),
+		c.SNISpoofDir(),
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -29,7 +29,7 @@ func TestBuildRoutePlanAndCapabilities(t *testing.T) {
 	}
 	full := strings.Join(joined, "\n")
 
-	if !strings.Contains(full, "fwmark 255 lookup main pref 9000") {
+	if !strings.Contains(full, "fwmark 255/0xff lookup main pref 9000") {
 		t.Fatalf("expected fwmark rule in plan:\n%s", full)
 	}
 	if !strings.Contains(full, "to 1.2.3.4/32 lookup main pref 9005") {

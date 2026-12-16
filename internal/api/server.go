@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/netip"
 	"path"
+	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"c2ray/internal/model"
 	"c2ray/internal/psiphon"
 	"c2ray/internal/snispoof"
+	sniproxyctrl "c2ray/internal/snispoofproxy/controller"
 	"c2ray/internal/store"
 	"c2ray/internal/subscription"
 	"c2ray/internal/tester"
@@ -60,6 +63,7 @@ type Server struct {
 	dnstunnel     *dnstunnel.Manager
 	dnsScanner    *dnstunnel.Scanner
 	sniScanner    *snispoof.Scanner
+	sniSpoofProxy *sniproxyctrl.Controller
 	firefoxvpn    *firefoxvpn.Manager
 	hub           *WSHub
 	cfg            config.Config
@@ -164,9 +168,87 @@ func NewServer(
 	tunMgr := tun.NewManager()
 	tunMgr.Configure(cfg.BinDir(), cfg.TmpDir(), func() string { return procMgr.Status().Version })
 	runner.ConfigureTUNBypass(tunMgr.BypassInfo)
+
+	sniLogLevel := slog.LevelInfo
+	if log.Enabled(context.Background(), slog.LevelDebug) {
+		sniLogLevel = slog.LevelDebug
+	}
+	sniProxyHub := sniproxyctrl.NewEventHub(500, sniLogLevel, nil)
+	settingsRepo := store.NewSettingsRepo(st)
+	sniSpoofProxyCtrl, sniCtrlErr := sniproxyctrl.NewWithOptions(sniproxyctrl.ControllerOptions{
+		ConfigPath: filepath.Join(cfg.SNISpoofDir(), "config.json"),
+		BinDir:     cfg.BinDir(),
+		TmpDir:     cfg.TmpDir(),
+		MirrorURL:  cfg.MirrorURL,
+		DefaultSocks5Fn: func() string {
+			port := 1088
+			if appSet, err := settingsRepo.GetAll(context.Background()); err == nil && appSet.Inbounds.SocksPort > 0 {
+				port = appSet.Inbounds.SocksPort
+			}
+			return "127.0.0.1:" + strconv.Itoa(port)
+		},
+		BypassInfoFn: tunMgr.BypassInfo,
+		DownloadClientFn: func() *http.Client {
+			socksPort := 1088
+			if appSet, err := settingsRepo.GetAll(context.Background()); err == nil && appSet.Inbounds.SocksPort > 0 {
+				socksPort = appSet.Inbounds.SocksPort
+			}
+			return updater.HTTPClient(procMgr.Status().Running, socksPort, 2*time.Minute)
+		},
+		OnDownloadProgress: func(stage string, downloaded, total int64) {
+			var pct float64
+			switch stage {
+			case "downloading":
+				pct = 20
+			case "verifying":
+				pct = 75
+			case "extracting":
+				pct = 90
+			case "done":
+				pct = 100
+			}
+			hub.Broadcast("download_progress", updater.DownloadProgress{
+				Task:            "windivert",
+				Stage:           stage,
+				Filename:        "WinDivert-2.2.2-A.zip",
+				FileIndex:       1,
+				FileCount:       1,
+				DownloadedBytes: downloaded,
+				TotalBytes:      total,
+				Percent:         pct,
+				FilePercent:     pct,
+				Message:         "Installing WinDivert (" + stage + ")",
+			})
+		},
+		OnCoreLog: func(level, msg string) {
+			procMgr.AppendLog("snispoof", level, msg)
+		},
+	}, sniProxyHub)
+	if sniCtrlErr != nil {
+		log.Warn("failed to initialize sni-spoof proxy controller", "err", sniCtrlErr)
+	} else {
+		evCh := sniProxyHub.Subscribe()
+		go func() {
+			for ev := range evCh {
+				switch ev.Type {
+				case "status":
+					hub.Broadcast("snispoof_proxy_status", ev.Data)
+				case "log":
+					hub.Broadcast("snispoof_proxy_log", ev.Data)
+				case "probe_done":
+					hub.Broadcast("snispoof_proxy_probe_done", ev.Data)
+				case "scan_row":
+					hub.Broadcast("snispoof_proxy_scan_row", ev.Data)
+				case "scan_done":
+					hub.Broadcast("snispoof_proxy_scan_done", ev.Data)
+				}
+			}
+		}()
+	}
+
 	srv := &Server{
 		store:          st,
-		settings:       store.NewSettingsRepo(st),
+		settings:       settingsRepo,
 		subs:           store.NewSubscriptionRepo(st),
 		profiles:       store.NewProfileRepo(st),
 		testRepo:       testRepo,
@@ -188,6 +270,7 @@ func NewServer(
 		dnstunnel:      dnsTunnelMgr,
 		dnsScanner:     dnsScanner,
 		sniScanner:     sniScanner,
+		sniSpoofProxy:  sniSpoofProxyCtrl,
 		firefoxvpn:     ffvpnMgr,
 		hub:            hub,
 		cfg:            cfg,
@@ -255,6 +338,11 @@ func (s *Server) isProxyRunning() bool {
 // TUNManager exposes the TUN lifecycle manager for startup/shutdown cleanup.
 func (s *Server) TUNManager() *tun.Manager {
 	return s.tunMgr
+}
+
+// SNISpoofProxy exposes the integrated SNI-spoof proxy controller for lifecycle management.
+func (s *Server) SNISpoofProxy() *sniproxyctrl.Controller {
+	return s.sniSpoofProxy
 }
 
 // SetShutdownFunc registers a callback to gracefully terminate the process (used for Windows UAC elevation).
@@ -354,6 +442,26 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/aether/scan/cancel", s.requireAuth(http.HandlerFunc(s.handleAetherScanCancel)))
 	mux.Handle("POST /api/v1/snispoof/scan", s.requireAuth(http.HandlerFunc(s.handleSNISpoofScan)))
 	mux.Handle("POST /api/v1/snispoof/scan/cancel", s.requireAuth(http.HandlerFunc(s.handleSNISpoofScanCancel)))
+	mux.Handle("GET /api/v1/snispoof-proxy/status", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyStatus)))
+	mux.Handle("GET /api/v1/snispoof-proxy/meta", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyMeta)))
+	mux.Handle("POST /api/v1/snispoof-proxy/driver/install", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyDriverInstall)))
+	mux.Handle("POST /api/v1/snispoof-proxy/service/start", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyStart)))
+	mux.Handle("POST /api/v1/snispoof-proxy/service/stop", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyStop)))
+	mux.Handle("POST /api/v1/snispoof-proxy/service/restart", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyRestart)))
+	mux.Handle("POST /api/v1/snispoof-proxy/rotator/reset", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyRotatorReset)))
+	mux.Handle("GET /api/v1/snispoof-proxy/config", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyConfigGet)))
+	mux.Handle("PUT /api/v1/snispoof-proxy/config", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyConfigUpdate)))
+	mux.Handle("GET /api/v1/snispoof-proxy/logs", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyLogsGet)))
+	mux.Handle("DELETE /api/v1/snispoof-proxy/logs", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyLogsClear)))
+	mux.Handle("GET /api/v1/snispoof-proxy/profiles", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyProfilesList)))
+	mux.Handle("POST /api/v1/snispoof-proxy/profiles/save", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyProfileSave)))
+	mux.Handle("POST /api/v1/snispoof-proxy/profiles/load", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyProfileLoad)))
+	mux.Handle("POST /api/v1/snispoof-proxy/profiles/delete", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyProfileDelete)))
+	mux.Handle("POST /api/v1/snispoof-proxy/probe/run", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyProbeRun)))
+	mux.Handle("POST /api/v1/snispoof-proxy/probe/cancel", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyProbeCancel)))
+	mux.Handle("POST /api/v1/snispoof-proxy/scan-sni/run", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyScanRun)))
+	mux.Handle("POST /api/v1/snispoof-proxy/scan-sni/cancel", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyScanCancel)))
+	mux.Handle("POST /api/v1/snispoof-proxy/apply-profile", s.requireAuth(http.HandlerFunc(s.handleSNISpoofProxyApplyProfile)))
 	mux.Handle("POST /api/v1/aether/preview-command", s.requireAuth(http.HandlerFunc(s.handleAetherPreviewCommand)))
 	mux.Handle("GET /api/v1/psiphon/status", s.requireAuth(http.HandlerFunc(s.handlePsiphonStatus)))
 	mux.Handle("GET /api/v1/psiphon/releases", s.requireAuth(http.HandlerFunc(s.handlePsiphonReleases)))
@@ -574,6 +682,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		send("hysteria_status", s.hysteria.Status())
 		send("dnstunnel_status", s.dnstunnel.Status())
 		send("firefoxvpn_status", s.firefoxvpn.Status())
+		if s.sniSpoofProxy != nil {
+			send("snispoof_proxy_status", s.sniSpoofProxy.Status())
+		}
 		for _, entry := range s.proc.Logs() {
 			send("log", entry)
 		}
@@ -627,9 +738,10 @@ type bootstrapResponse struct {
 	Aether         aether.StatusSnapshot    `json:"aether"`
 	Psiphon        psiphon.StatusSnapshot   `json:"psiphon"`
 	Hysteria       hysteria.StatusSnapshot   `json:"hysteria"`
-	DNSTunnel      dnstunnel.StatusSnapshot  `json:"dnstunnel"`
-	FirefoxVPN     firefoxvpn.StatusSnapshot `json:"firefoxvpn"`
-	Geo            updater.GeoStatus         `json:"geo"`
+	DNSTunnel      dnstunnel.StatusSnapshot       `json:"dnstunnel"`
+	FirefoxVPN     firefoxvpn.StatusSnapshot      `json:"firefoxvpn"`
+	SNISpoofProxy  *sniproxyctrl.StatusSnapshot `json:"snispoof_proxy,omitempty"`
+	Geo            updater.GeoStatus              `json:"geo"`
 	Auth           authStatus             `json:"auth"`
 	ClientIsPublic bool                   `json:"client_is_public"`
 	Phase          int                    `json:"phase"`
@@ -644,6 +756,12 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	configured, _ := s.auth.IsConfigured(r.Context())
 
+	var sniProxySnap *sniproxyctrl.StatusSnapshot
+	if s.sniSpoofProxy != nil {
+		stSnap := s.sniSpoofProxy.Status()
+		sniProxySnap = &stSnap
+	}
+
 	writeJSON(w, http.StatusOK, bootstrapResponse{
 		Version:  version.Current(),
 		DataDir:  s.cfg.DataDir,
@@ -654,6 +772,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		Hysteria:   s.hysteria.Status(),
 		DNSTunnel:  s.dnstunnel.Status(),
 		FirefoxVPN: s.firefoxvpn.Status(),
+		SNISpoofProxy: sniProxySnap,
 		Geo:        updater.GetGeoStatus(s.cfg.AssetsDir()),
 		Auth: authStatus{
 			Configured: configured,

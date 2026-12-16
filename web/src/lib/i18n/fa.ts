@@ -41,6 +41,7 @@ export const fa: TranslationDict = {
   "nav.subsShort": "ساب‌ها",
   "nav.routing": "مسیریابی",
   "nav.core": "هسته‌ها",
+  "nav.snispoof": "SNI-spoof",
   "nav.connections": "اتصالات",
   "nav.liveShort": "زنده",
   "nav.logs": "گزارش‌ها",

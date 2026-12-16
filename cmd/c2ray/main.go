@@ -23,6 +23,7 @@ import (
 	"c2ray/internal/model"
 	"c2ray/internal/psiphon"
 	"c2ray/internal/scheduler"
+	sniproxyspoof "c2ray/internal/snispoofproxy/spoof"
 	"c2ray/internal/store"
 	"c2ray/internal/tun"
 	"c2ray/internal/version"
@@ -121,8 +122,9 @@ func main() {
 			close(shutdownCh)
 		})
 	})
-	// Clean up any leftover TUN policy routes from an unclean prior exit.
+	// Clean up any leftover TUN policy routes or SNI-spoof firewall rules from an unclean prior exit.
 	_ = srv.TUNManager().Cleanup()
+	sniproxyspoof.CleanupStaleFirewall()
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -239,6 +241,18 @@ func main() {
 			}
 		}
 
+		if cfg.AutoInstallWinDivert && srv.SNISpoofProxy() != nil {
+			caps := srv.SNISpoofProxy().Capabilities()
+			if caps.CanInstallDriver {
+				log.Info("first-boot auto-install: downloading WinDivert 2.2.2...")
+				procMgr.AppendLog("snispoof", "info", "first-boot auto-install: downloading WinDivert 2.2.2...")
+				if _, err := srv.SNISpoofProxy().InstallDriver(bgCtx); err != nil {
+					log.Warn("first-boot WinDivert install failed", "err", err)
+					procMgr.AppendLog("snispoof", "warn", "first-boot WinDivert install failed: "+err.Error())
+				}
+			}
+		}
+
 		if cfg.AutoStartCore {
 			if err := srv.StartActiveIfReady(bgCtx); err != nil {
 				procMgr.AppendLog("c2ray", "warn", "auto-start active profile failed: "+err.Error())
@@ -335,6 +349,9 @@ func main() {
 		_ = srv.HysteriaManager().Stop()
 		_ = srv.DNSTunnelManager().Stop()
 		_ = srv.FirefoxVPNManager().Stop()
+		if srv.SNISpoofProxy() != nil {
+			srv.SNISpoofProxy().Shutdown()
+		}
 		_ = srv.TUNManager().Cleanup()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

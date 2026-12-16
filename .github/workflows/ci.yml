@@ -39,7 +39,12 @@ jobs:
       - name: Run Go Tests
         run: go test -count=1 ./...
 
-      - name: Build Binary
+      - name: Build Binaries (Windows & Linux)
         env:
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags="-s -w" -o bin/c2ray ./cmd/c2ray
+        run: |
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/c2ray.exe ./cmd/c2ray
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/c2ray-linux-amd64 ./cmd/c2ray
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o bin/c2ray-linux-arm64 ./cmd/c2ray
+          GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/c2ray-darwin-arm64 ./cmd/c2ray
+          rm -f /tmp/c2ray-darwin-arm64

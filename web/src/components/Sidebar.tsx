@@ -10,6 +10,7 @@ import {
   Rss,
   Server,
   Settings,
+  ShieldCheck,
   Sun,
   Terminal,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import type {
   HysteriaStatus,
   NavSection,
   PsiphonStatus,
+  SNISpoofProxyStatus,
 } from "../lib/types";
 import { BrandLogo } from "./BrandLogo";
 import { CoreIcon } from "./CoreIcons";
@@ -45,6 +47,8 @@ interface SidebarProps {
   hysteriaStatus?: HysteriaStatus | null;
   dnstunnelStatus?: DNSTunnelStatus | null;
   firefoxvpnStatus?: FirefoxVPNStatus | null;
+  snispoofProxyStatus?: SNISpoofProxyStatus | null;
+  hostOS?: string;
   arch?: string;
 }
 
@@ -64,6 +68,7 @@ const NAV_ITEMS: Array<{
   },
   { id: "routing", labelKey: "nav.routing", icon: Route },
   { id: "core", labelKey: "nav.core", icon: Cpu },
+  { id: "snispoof", labelKey: "nav.snispoof", icon: ShieldCheck },
   {
     id: "connections",
     labelKey: "nav.connections",
@@ -90,9 +95,14 @@ export function Sidebar({
   hysteriaStatus,
   dnstunnelStatus,
   firefoxvpnStatus,
+  snispoofProxyStatus,
+  hostOS,
   arch,
 }: SidebarProps) {
   const { t } = useI18n();
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => !(item.id === "snispoof" && hostOS === "darwin"),
+  );
 
   const runningCores: Array<{
     id: CoreId;
@@ -177,6 +187,14 @@ export function Sidebar({
           : "emerald",
     });
   }
+  if (snispoofProxyStatus?.running) {
+    runningCores.push({
+      id: "aether",
+      label: "SNI-spoof",
+      detail: snispoofProxyStatus.active_spec || snispoofProxyStatus.drop_mode || t("common.running"),
+      tone: "emerald",
+    });
+  }
 
   const anyActive = runningCores.length > 0;
   const primaryActiveCoreId: CoreId = runningCores[0]?.id ?? "xray";
@@ -214,7 +232,7 @@ export function Sidebar({
           </div>
 
           <nav className="space-y-1.5" aria-label="Primary navigation">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const isActive = active === item.id;
               return (
@@ -415,7 +433,7 @@ export function Sidebar({
         aria-label="Mobile navigation"
         className="glass-elevated fixed inset-x-3 bottom-3 z-30 flex items-center justify-around rounded-2xl p-1.5 shadow-xl md:hidden"
       >
-        {NAV_ITEMS.map((item) => {
+        {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id;
           return (

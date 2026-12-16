@@ -30,6 +30,11 @@ import type {
   NavSection,
   Profile,
   PsiphonStatus,
+  SNISpoofProxyLogEntry,
+  SNISpoofProxyProbeDoneEvent,
+  SNISpoofProxyScanDoneEvent,
+  SNISpoofProxyScanRowEvent,
+  SNISpoofProxyStatus,
   SNISpoofScanEvent,
   Subscription,
   TUNStatusResponse,
@@ -45,6 +50,7 @@ import { LogsPage } from "./pages/LogsPage";
 import { RoutingPage } from "./pages/RoutingPage";
 import { ServersPage } from "./pages/ServersPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SNISpoofPage } from "./pages/SNISpoofPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 
 function ControlPlane() {
@@ -74,6 +80,12 @@ function ControlPlane() {
   const [aetherSpeedHistory, setAetherSpeedHistory] = useState<number[]>([]);
   const [aetherScanEvent, setAetherScanEvent] = useState<AetherScanEvent | null>(null);
   const [sniSpoofScanEvent, setSniSpoofScanEvent] = useState<SNISpoofScanEvent | null>(null);
+  const [snispoofProxyStatus, setSnispoofProxyStatus] = useState<SNISpoofProxyStatus | null>(null);
+  const [snispoofProxyLogEvent, setSnispoofProxyLogEvent] = useState<SNISpoofProxyLogEntry | null>(null);
+  const [snispoofProxyProbeDone, setSnispoofProxyProbeDone] = useState<SNISpoofProxyProbeDoneEvent | null>(null);
+  const [snispoofProxyScanRow, setSnispoofProxyScanRow] = useState<SNISpoofProxyScanRowEvent | null>(null);
+  const [snispoofProxyScanDone, setSnispoofProxyScanDone] = useState<SNISpoofProxyScanDoneEvent | null>(null);
+  const [winDivertProgress, setWinDivertProgress] = useState<DownloadProgress | null>(null);
   const [psiphonStatus, setPsiphonStatus] = useState<PsiphonStatus | null>(null);
   const [psiphonProgress, setPsiphonProgress] = useState<DownloadProgress | null>(null);
   const [psiphonSpeedHistory, setPsiphonSpeedHistory] = useState<number[]>([]);
@@ -134,6 +146,7 @@ function ControlPlane() {
       if (boot.hysteria) setHysteriaStatus(boot.hysteria);
       if (boot.dnstunnel) setDNSTunnelStatus(boot.dnstunnel);
       if (boot.firefoxvpn) setFirefoxVPNStatus(boot.firefoxvpn);
+      if (boot.snispoof_proxy) setSnispoofProxyStatus(boot.snispoof_proxy);
       if (tunRes) setTunStatus(tunRes);
       setGeoStatus(boot.geo);
       setProfiles(profRes.profiles || []);
@@ -322,6 +335,21 @@ function ControlPlane() {
     onSNISpoofScan: useCallback((ev: SNISpoofScanEvent) => {
       setSniSpoofScanEvent(ev);
     }, []),
+    onSNISpoofProxyStatus: useCallback((st: SNISpoofProxyStatus) => {
+      setSnispoofProxyStatus(st);
+    }, []),
+    onSNISpoofProxyLog: useCallback((entry: SNISpoofProxyLogEntry) => {
+      setSnispoofProxyLogEvent(entry);
+    }, []),
+    onSNISpoofProxyProbeDone: useCallback((ev: SNISpoofProxyProbeDoneEvent) => {
+      setSnispoofProxyProbeDone(ev);
+    }, []),
+    onSNISpoofProxyScanRow: useCallback((ev: SNISpoofProxyScanRowEvent) => {
+      setSnispoofProxyScanRow(ev);
+    }, []),
+    onSNISpoofProxyScanDone: useCallback((ev: SNISpoofProxyScanDoneEvent) => {
+      setSnispoofProxyScanDone(ev);
+    }, []),
     onPsiphonStatus: useCallback((status: PsiphonStatus) => {
       setPsiphonStatus(status);
     }, []),
@@ -503,6 +531,8 @@ function ControlPlane() {
         } else if (ev.stage === "downloading" && ev.speed_bps >= 0) {
           setGeoSpeedHistory((prev) => [...prev.slice(-39), ev.speed_bps]);
         }
+      } else if (ev.task === "windivert") {
+        setWinDivertProgress(ev);
       }
     }, []),
     onFailover: useCallback(
@@ -615,6 +645,8 @@ function ControlPlane() {
             hysteriaStatus={hysteriaStatus}
             dnstunnelStatus={dnstunnelStatus}
             firefoxvpnStatus={firefoxvpnStatus}
+            snispoofProxyStatus={snispoofProxyStatus}
+            hostOS={bootstrap?.version.os ?? health?.version?.os}
             arch={bootstrap?.version.arch ?? health?.version?.arch}
           />
 
@@ -782,6 +814,21 @@ function ControlPlane() {
                       onOpenDNSScanner={openDNSScanner}
                     />
                   )}
+                  {section === "snispoof" &&
+                    (bootstrap?.version.os ?? health?.version?.os) !== "darwin" && (
+                      <SNISpoofPage
+                        status={snispoofProxyStatus}
+                        profiles={profiles}
+                        socksPort={bootstrap?.settings.inbounds.socks_port ?? 1088}
+                        winDivertProgress={winDivertProgress}
+                        probeDoneEvent={snispoofProxyProbeDone}
+                        scanRowEvent={snispoofProxyScanRow}
+                        scanDoneEvent={snispoofProxyScanDone}
+                        logEvent={snispoofProxyLogEvent}
+                        onStatusChange={setSnispoofProxyStatus}
+                        onReloadWorkspace={loadWorkspace}
+                      />
+                    )}
                   {section === "connections" && (
                     <ConnectionsPage
                       connections={connections}

@@ -39,6 +39,7 @@ export const en = {
   "nav.subsShort": "Subs",
   "nav.routing": "Routing",
   "nav.core": "Core",
+  "nav.snispoof": "SNI-spoof",
   "nav.connections": "Connections",
   "nav.liveShort": "Live",
   "nav.logs": "Logs",

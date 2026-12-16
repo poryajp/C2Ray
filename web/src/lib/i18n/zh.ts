@@ -41,6 +41,7 @@ export const zh: TranslationDict = {
   "nav.subsShort": "订阅",
   "nav.routing": "路由",
   "nav.core": "核心",
+  "nav.snispoof": "SNI-spoof",
   "nav.connections": "实时连接",
   "nav.liveShort": "连接",
   "nav.logs": "日志",

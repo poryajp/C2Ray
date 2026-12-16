@@ -34,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata \
     iproute2 \
     iptables \
+    nftables \
     curl \
     && rm -rf /var/lib/apt/lists/*
 

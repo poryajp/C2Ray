@@ -242,7 +242,7 @@ func BuildRoutePlan(cfg model.TUNSettings, serverIPs []string) RoutePlan {
 	if cfg.AutoRoute {
 		// Marked packets from Xray outbounds bypass the TUN table and use main table directly.
 		cmds = append(cmds,
-			[]string{"rule", "add", "fwmark", fmt.Sprintf("%d", mark), "lookup", "main", "pref", "9000"},
+			[]string{"rule", "add", "fwmark", fmt.Sprintf("%d/0xff", mark), "lookup", "main", "pref", "9000"},
 		)
 		// Bypass proxy server endpoints explicitly so connections to upstream servers never loop.
 		seen := map[string]bool{}

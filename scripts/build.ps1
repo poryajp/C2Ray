@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("web", "build", "arm64", "test", "all")]
+    [ValidateSet("web", "build", "arm64", "amd64", "test", "all")]
     [string]$Task = "all"
 )
 
@@ -14,7 +14,7 @@ function Assert-Ok($Step) {
 }
 
 try {
-    if ($Task -in @("web", "build", "arm64", "all")) {
+    if ($Task -in @("web", "build", "arm64", "amd64", "all")) {
         Write-Host "==> Building Web UI (web/dist)..." -ForegroundColor Cyan
         Push-Location "web"
         if (-not (Test-Path "node_modules")) {
@@ -46,6 +46,15 @@ try {
         $env:GOOS = "linux"
         $env:GOARCH = "arm64"
         go build -trimpath -ldflags="-s -w" -o "bin/c2ray-linux-arm64" ./cmd/c2ray; Assert-Ok "go build arm64"
+    }
+
+    if ($Task -in @("amd64", "all")) {
+        Write-Host "==> Cross-compiling Linux AMD64 binary (bin/c2ray-linux-amd64)..." -ForegroundColor Cyan
+        New-Item -ItemType Directory -Force -Path "bin" | Out-Null
+        $env:CGO_ENABLED = "0"
+        $env:GOOS = "linux"
+        $env:GOARCH = "amd64"
+        go build -trimpath -ldflags="-s -w" -o "bin/c2ray-linux-amd64" ./cmd/c2ray; Assert-Ok "go build linux-amd64"
     }
 
     Write-Host "==> Done." -ForegroundColor Green

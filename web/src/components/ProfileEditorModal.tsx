@@ -2383,6 +2383,38 @@ export function ProfileEditorModal({
                     />
                   </label>
                 </div>
+                {hostOS !== "darwin" &&
+                  (protocol === "vless" ||
+                    protocol === "vmess" ||
+                    protocol === "trojan") && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/8 px-3 py-2 text-xs">
+                      <span className="text-[var(--text-secondary)]">
+                        اتصال از طریق سرویس <span className="font-mono font-semibold text-cyan-400">SNI-spoof</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const cfg = await api.getSNISpoofProxyConfig();
+                            const parts = (cfg.listen || "127.0.0.1:40443").split(":");
+                            const p = Number(parts.pop()) || 40443;
+                            const h = parts.join(":") || "127.0.0.1";
+                            setAddress(h === "0.0.0.0" || h === "::" ? "127.0.0.1" : h);
+                            setPort(p);
+                            setDialMode("");
+                          } catch {
+                            setAddress("127.0.0.1");
+                            setPort(40443);
+                            setDialMode("");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-600/90 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-cyan-500"
+                      >
+                        <Shield className="h-3 w-3" />
+                        هدایت به SNI-spoof (127.0.0.1)
+                      </button>
+                    </div>
+                  )}
 
                 {protocol === "vless" && (
                   <div className="space-y-3">

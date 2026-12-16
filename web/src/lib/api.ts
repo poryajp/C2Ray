@@ -33,6 +33,11 @@ import type {
   FirefoxVPNWarpDetails,
   FirefoxVPNWarpTestResult,
   GeoStatus,
+  SNISpoofProxyCapabilities,
+  SNISpoofProxyConfig,
+  SNISpoofProxyLogEntry,
+  SNISpoofProxyMeta,
+  SNISpoofProxyStatus,
   HealthResponse,
   HysteriaStatus,
   LogEntry,
@@ -1083,4 +1088,142 @@ export const activateRoutingSet = (id: number) =>
   request<{ set: RoutingSet; rules: RoutingRule[]; settings: AppSettings }>(
     `/api/v1/routing/sets/${id}/activate`,
     { method: "POST" },
+  );
+
+// SNI-spoof Proxy
+export const getSNISpoofProxyStatus = () =>
+  request<SNISpoofProxyStatus>("/api/v1/snispoof-proxy/status");
+
+export const getSNISpoofProxyMeta = () =>
+  request<SNISpoofProxyMeta>("/api/v1/snispoof-proxy/meta");
+
+export const installSNISpoofProxyDriver = () =>
+  request<{ capabilities: SNISpoofProxyCapabilities; status: SNISpoofProxyStatus }>(
+    "/api/v1/snispoof-proxy/driver/install",
+    { method: "POST" },
+  );
+
+export const startSNISpoofProxy = () =>
+  request<SNISpoofProxyStatus>("/api/v1/snispoof-proxy/service/start", {
+    method: "POST",
+  });
+
+export const stopSNISpoofProxy = () =>
+  request<SNISpoofProxyStatus>("/api/v1/snispoof-proxy/service/stop", {
+    method: "POST",
+  });
+
+export const restartSNISpoofProxy = () =>
+  request<SNISpoofProxyStatus>("/api/v1/snispoof-proxy/service/restart", {
+    method: "POST",
+  });
+
+export const resetSNISpoofProxyRotator = () =>
+  request<SNISpoofProxyStatus>("/api/v1/snispoof-proxy/rotator/reset", {
+    method: "POST",
+  });
+
+export const getSNISpoofProxyConfig = () =>
+  request<SNISpoofProxyConfig>("/api/v1/snispoof-proxy/config");
+
+export const updateSNISpoofProxyConfig = (
+  cfg: SNISpoofProxyConfig,
+  restart = true,
+) =>
+  request<{ config: SNISpoofProxyConfig; status: SNISpoofProxyStatus }>(
+    `/api/v1/snispoof-proxy/config?restart=${restart}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(cfg),
+    },
+  );
+
+export const getSNISpoofProxyLogs = () =>
+  request<{ logs: SNISpoofProxyLogEntry[] }>("/api/v1/snispoof-proxy/logs");
+
+export const clearSNISpoofProxyLogs = () =>
+  request<{ ok: boolean }>("/api/v1/snispoof-proxy/logs", {
+    method: "DELETE",
+  });
+
+export const listSNISpoofProxyProfiles = () =>
+  request<{ profiles: string[] }>("/api/v1/snispoof-proxy/profiles");
+
+export const saveSNISpoofProxyProfile = (
+  name: string,
+  config?: SNISpoofProxyConfig,
+) =>
+  request<{ profiles: string[] }>("/api/v1/snispoof-proxy/profiles/save", {
+    method: "POST",
+    body: JSON.stringify({ name, ...(config ? { config } : {}) }),
+  });
+
+export const loadSNISpoofProxyProfile = (name: string, restart = true) =>
+  request<{ config: SNISpoofProxyConfig; status: SNISpoofProxyStatus }>(
+    "/api/v1/snispoof-proxy/profiles/load",
+    {
+      method: "POST",
+      body: JSON.stringify({ name, restart }),
+    },
+  );
+
+export const deleteSNISpoofProxyProfile = (name: string) =>
+  request<{ profiles: string[] }>("/api/v1/snispoof-proxy/profiles/delete", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+
+export const runSNISpoofProxyProbe = (payload: {
+  target_ip: string;
+  target_port: number;
+  sni_target: string;
+  sni_decoy: string;
+  suite: string;
+  repeat: number;
+  payload_mode: string;
+}) =>
+  request<{ started: boolean }>("/api/v1/snispoof-proxy/probe/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const cancelSNISpoofProxyProbe = () =>
+  request<{ cancelled: boolean }>("/api/v1/snispoof-proxy/probe/cancel", {
+    method: "POST",
+  });
+
+export const runSNISpoofProxyScan = (payload: {
+  target_ip: string;
+  target_port: number;
+  resolve_each: boolean;
+  socks5: string;
+  drop_mode: string;
+  payload_mode: string;
+  down_bytes: number;
+  up_bytes: number;
+  timeout_ms: number;
+  candidates: string[];
+}) =>
+  request<{ started: boolean }>("/api/v1/snispoof-proxy/scan-sni/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const cancelSNISpoofProxyScan = () =>
+  request<{ cancelled: boolean }>("/api/v1/snispoof-proxy/scan-sni/cancel", {
+    method: "POST",
+  });
+
+export const applySNISpoofProxyToProfile = (payload: {
+  profile_id: number;
+  start_service: boolean;
+  activate_profile: boolean;
+  disable_fragment?: boolean;
+}) =>
+  request<{ profile: Profile; status: SNISpoofProxyStatus }>(
+    "/api/v1/snispoof-proxy/apply-profile",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
   );

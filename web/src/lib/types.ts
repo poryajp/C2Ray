@@ -1162,6 +1162,7 @@ export interface BootstrapResponse {
   hysteria?: HysteriaStatus;
   dnstunnel?: DNSTunnelStatus;
   firefoxvpn?: FirefoxVPNStatus;
+  snispoof_proxy?: SNISpoofProxyStatus;
   geo: GeoStatus;
   auth: {
     configured: boolean;
@@ -1290,6 +1291,170 @@ export type NavSection =
   | "subscriptions"
   | "routing"
   | "core"
+  | "snispoof"
   | "connections"
   | "logs"
   | "settings";
+
+export interface SNISpoofProxyCapabilities {
+  supported: boolean;
+  os: string;
+  arch: string;
+  backend: string;
+  admin_privileges: boolean;
+  net_raw: boolean;
+  driver_ready: boolean;
+  firewall_ready: boolean;
+  can_install_driver: boolean;
+  can_elevate: boolean;
+  driver_dir?: string;
+  driver_version?: string;
+  reason?: string;
+  hints?: string[];
+}
+
+export interface SNISpoofProxyStats {
+  active_conns: number;
+  total_conns: number;
+  success_conns: number;
+  error_conns: number;
+  bytes_up: number;
+  bytes_down: number;
+}
+
+export interface SNISpoofProxyRotatorEntry {
+  Name: string;
+  Weight: number;
+  Successes: number;
+  Failures: number;
+  ConsecutiveFails: number;
+  OnCooldown: boolean;
+}
+
+export interface SNISpoofProxyStatus {
+  running: boolean;
+  starting: boolean;
+  listen: string;
+  target: string;
+  drop_mode: string;
+  active_spec: string;
+  uptime_sec: number;
+  last_error?: string;
+  stats: SNISpoofProxyStats;
+  rotator?: SNISpoofProxyRotatorEntry[];
+  probe_running: boolean;
+  scan_running: boolean;
+  config_path: string;
+  capabilities: SNISpoofProxyCapabilities;
+}
+
+export interface SNISpoofProxyConfig {
+  listen: string;
+  target?: string;
+  fallback?: string;
+  destinations?: Record<string, string>;
+  dns: {
+    enabled: boolean;
+    timeout_ms: number;
+  };
+  spoof: {
+    drop_mode: string;
+    rotate_pool?: string[];
+    settle_min_ms: number;
+    settle_max_ms: number;
+    d222_split_mode?: string;
+    ttl: number;
+    ttl_min: number;
+    ttl_max: number;
+    payload_mode: string;
+    payload_pool?: string[];
+    hex_payload: string;
+    sni_pool: string[];
+    inject_delay_min_ms: number;
+    inject_delay_max_ms: number;
+    randomize_padding: boolean;
+    max_extra_pad: number;
+    ip_id_delta_range: number;
+    probe_target_sni: string;
+    queue_num?: number;
+  };
+  timeout_ms: number;
+  log: {
+    level: string;
+    json: boolean;
+  };
+}
+
+export interface SNISpoofProxyMeta {
+  default_rotate_pool: string[];
+  default_rotate_ttl_pool: string[];
+  default_scan_candidates: string[];
+  verified_speedtest_snis: string[];
+  payload_modes: string[];
+  d222_split_modes: string[];
+  probe_suites: string[];
+}
+
+export interface SNISpoofProxyLogEntry {
+  seq: number;
+  time: string;
+  level: string;
+  msg: string;
+  attrs?: Record<string, unknown>;
+}
+
+export interface SNISpoofProxyProbeResult {
+  Strategy: string;
+  HandshakeOK: boolean;
+  HostnameOK: boolean;
+  PeerCN?: string;
+  OutPackets: number;
+  DataACKSeen: boolean;
+  ServerHelloSeen: boolean;
+  ServerHelloTTL: number;
+  SIDMatch: string;
+  SNIPos?: string;
+  TLSAlertSeen: boolean;
+  DPIReset: boolean;
+  RSTTTL: number;
+  SYNACKTTL: number;
+  ICMPInfo?: string;
+  LatencyMs: number;
+  Err?: string;
+}
+
+export interface SNISpoofProxyProbeDoneEvent {
+  results: SNISpoofProxyProbeResult[];
+  winners: string[];
+  error?: string;
+}
+
+export interface SNISpoofProxyScanResult {
+  SNI: string;
+  TargetIP: string;
+  Verdict: string;
+  HTTPCode: number;
+  BytesRead: number;
+  WantBytes: number;
+  TTFBMs: number;
+  TotalMs: number;
+  EffMbps: number;
+  StreamMbps: number;
+  UpOK: boolean;
+  UpBytes: number;
+  UpMbps: number;
+  UpMs: number;
+  Err?: string;
+}
+
+export interface SNISpoofProxyScanRowEvent {
+  index: number;
+  total: number;
+  result: SNISpoofProxyScanResult;
+}
+
+export interface SNISpoofProxyScanDoneEvent {
+  passed: string[];
+  passed_pairs: Array<{ sni: string; target_ip: string }>;
+  error?: string;
+}

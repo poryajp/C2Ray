@@ -14,6 +14,11 @@ import type {
   HysteriaStatus,
   LogEntry,
   PsiphonStatus,
+  SNISpoofProxyLogEntry,
+  SNISpoofProxyProbeDoneEvent,
+  SNISpoofProxyScanDoneEvent,
+  SNISpoofProxyScanRowEvent,
+  SNISpoofProxyStatus,
   SNISpoofScanEvent,
   TestProgressEvent,
   TrafficSample,
@@ -32,6 +37,11 @@ interface UseWebSocketOptions {
   onAetherStatus?: (status: AetherStatus) => void;
   onAetherScan?: (ev: AetherScanEvent) => void;
   onSNISpoofScan?: (ev: SNISpoofScanEvent) => void;
+  onSNISpoofProxyStatus?: (status: SNISpoofProxyStatus) => void;
+  onSNISpoofProxyLog?: (entry: SNISpoofProxyLogEntry) => void;
+  onSNISpoofProxyProbeDone?: (ev: SNISpoofProxyProbeDoneEvent) => void;
+  onSNISpoofProxyScanRow?: (ev: SNISpoofProxyScanRowEvent) => void;
+  onSNISpoofProxyScanDone?: (ev: SNISpoofProxyScanDoneEvent) => void;
   onPsiphonStatus?: (status: PsiphonStatus) => void;
   onHysteriaStatus?: (status: HysteriaStatus) => void;
   onDNSTunnelStatus?: (status: DNSTunnelStatus) => void;
@@ -53,6 +63,11 @@ export function useWebSocket({
   onAetherStatus,
   onAetherScan,
   onSNISpoofScan,
+  onSNISpoofProxyStatus,
+  onSNISpoofProxyLog,
+  onSNISpoofProxyProbeDone,
+  onSNISpoofProxyScanRow,
+  onSNISpoofProxyScanDone,
   onPsiphonStatus,
   onHysteriaStatus,
   onDNSTunnelStatus,
@@ -72,6 +87,11 @@ export function useWebSocket({
     onAetherStatus,
     onAetherScan,
     onSNISpoofScan,
+    onSNISpoofProxyStatus,
+    onSNISpoofProxyLog,
+    onSNISpoofProxyProbeDone,
+    onSNISpoofProxyScanRow,
+    onSNISpoofProxyScanDone,
     onPsiphonStatus,
     onHysteriaStatus,
     onDNSTunnelStatus,
@@ -91,6 +111,11 @@ export function useWebSocket({
     onAetherStatus,
     onAetherScan,
     onSNISpoofScan,
+    onSNISpoofProxyStatus,
+    onSNISpoofProxyLog,
+    onSNISpoofProxyProbeDone,
+    onSNISpoofProxyScanRow,
+    onSNISpoofProxyScanDone,
     onPsiphonStatus,
     onHysteriaStatus,
     onDNSTunnelStatus,
@@ -137,6 +162,21 @@ export function useWebSocket({
               break;
             case "snispoof_scan":
               callbacksRef.current.onSNISpoofScan?.(msg.data as SNISpoofScanEvent);
+              break;
+            case "snispoof_proxy_status":
+              callbacksRef.current.onSNISpoofProxyStatus?.(msg.data as SNISpoofProxyStatus);
+              break;
+            case "snispoof_proxy_log":
+              callbacksRef.current.onSNISpoofProxyLog?.(msg.data as SNISpoofProxyLogEntry);
+              break;
+            case "snispoof_proxy_probe_done":
+              callbacksRef.current.onSNISpoofProxyProbeDone?.(msg.data as SNISpoofProxyProbeDoneEvent);
+              break;
+            case "snispoof_proxy_scan_row":
+              callbacksRef.current.onSNISpoofProxyScanRow?.(msg.data as SNISpoofProxyScanRowEvent);
+              break;
+            case "snispoof_proxy_scan_done":
+              callbacksRef.current.onSNISpoofProxyScanDone?.(msg.data as SNISpoofProxyScanDoneEvent);
               break;
             case "psiphon_status":
               callbacksRef.current.onPsiphonStatus?.(msg.data as PsiphonStatus);
